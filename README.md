@@ -313,7 +313,7 @@ Goose tool calls, original Vulkan versus TensorFold, and per-run settings: [AMD 
 
 **68.08 generated tok/s** max stable TensorFold aggregate at 2 concurrent requests versus **27.53 tok/s** original-runtime max (2.47x). Radeon 8060S, same input GGUF, warm process, 4K context per slot, greedy, 384-token cap, draft off. Full tables keep rejected and failed runs.
 
-**Context sweep:** 129,427 verified prompt tokens on the controlled exact-recall workload; configured ceiling 131,072 including output. Prefill chunk 8,192 won the matched cold-prompt comparison. This is prefill batching, not multi-request decode batching. All attempts are in the report.
+**Context sweep:** 129,427 verified prompt tokens on the controlled exact-recall workload; configured ceiling 262,144 including output. Prefill chunk 8,192 won the matched cold-prompt comparison. This is prefill batching, not multi-request decode batching. All attempts are in the report.
 
 **Matched long decode fix:** 4.9 → 39.7 decode tok/s on the same 33,804-token prompt with 8,192 prefill chunk. Both recovered the same exact marker. This is one matched run, not a claim at larger contexts.
 <!-- amd-inkling2-buzz-bench:end -->
