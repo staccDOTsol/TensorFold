@@ -29,6 +29,10 @@ pub const Kind = enum(u32) {
     f64 = 28,
     bf16 = 30,
     mxfp4 = 39,
+    /// Lecore DQVL expert blob. One value is one stored byte; the container, not a ggml block, is the layout.
+    vq_blob = 42,
+    /// ggml type 44. Treated as one byte per value until a file shows it is FP8.
+    fp8_byte = 44,
 
     pub fn block(k: Kind) struct { values: usize, bytes: usize } {
         return switch (k) {
@@ -55,6 +59,7 @@ pub const Kind = enum(u32) {
             .iq4_nl => .{ .values = 32, .bytes = 18 },
             .iq4_xs => .{ .values = 256, .bytes = 136 },
             .mxfp4 => .{ .values = 32, .bytes = 17 },
+            .vq_blob, .fp8_byte => .{ .values = 1, .bytes = 1 },
         };
     }
 };

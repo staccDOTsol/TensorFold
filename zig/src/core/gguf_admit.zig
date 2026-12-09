@@ -3,6 +3,7 @@ const std = @import("std");
 const g = @import("gguf.zig");
 const affine = @import("gguf_repack.zig");
 const iq = @import("gguf_iq.zig");
+const lecore = @import("lecore_vq.zig");
 
 pub const Family = enum { qwen3, qwen3_5, qwen4, inkling2, ergo, glm, gpt_oss, deepseek_v41 };
 
@@ -160,6 +161,12 @@ pub fn admit(gpa: std.mem.Allocator, bytes: []const u8, path: []const u8) !Load 
             const n = codebookEntries(t);
             if (n > report.codebook_entries) report.codebook_entries = n;
         }
+        if (t.kind == .vq_blob or has(t.name, "ffn_exps_vq.blob")) {
+            const sum = lecore.summarize(t.bytes) catch return error.BadLecoreCodebook;
+            report.quantized += 1;
+            if (sum.codewords > report.codebook_entries) report.codebook_entries = sum.codewords;
+            if (report.lecore_bits == 0) report.lecore_bits = sum.bits;
+        }
         if (t.kind == .q5_k) report.q5k = true;
         if (t.kind == .q6_k) report.q6k = true;
         if (quantized(t.kind)) {
@@ -259,4 +266,52 @@ test "a Q4_K_M-style Q5_K tensor decodes on the GGUF load path" {
     defer load.deinit();
     try std.testing.expectEqual(Family.qwen3_5, load.report.family);
     try std.testing.expect(load.report.quantized == 1 and load.report.q5k);
+}
+
+test "a DQVL v2 expert blob is a codebook, not only a size check" {
+    const a = std.testing.allocator;
+    var blob: std.ArrayList(u8) = .empty;
+    defer blob.deinit(a);
+    const w = struct {
+        fn u(b: *std.ArrayList(u8), gpa: std.mem.Allocator, comptime T: type, v: T) !void {
+            var tmp: [@sizeOf(T)]u8 = undefined;
+            std.mem.writeInt(T, &tmp, v, .little);
+            try b.appendSlice(gpa, &tmp);
+        }
+    };
+    try w.u(&blob, a, u32, lecore.magic_blob);
+    try w.u(&blob, a, u32, 2);
+    try w.u(&blob, a, u32, 0);
+    try w.u(&blob, a, u32, 1);
+    const slot_at = blob.items.len;
+    try w.u(&blob, a, u64, 0);
+    try w.u(&blob, a, u64, 0);
+    try w.u(&blob, a, u64, 0);
+    const pay: u64 = blob.items.len;
+    std.mem.writeInt(u64, blob.items[slot_at..][0..8], pay, .little);
+    try w.u(&blob, a, u32, lecore.magic_v2);
+    try w.u(&blob, a, u16, 8);
+    try w.u(&blob, a, u16, 4);
+    try w.u(&blob, a, u32, 1);
+    try w.u(&blob, a, u32, 8);
+    for (0..32) |_| try w.u(&blob, a, u16, 0);
+    try w.u(&blob, a, u16, 0x3c00);
+    try w.u(&blob, a, u16, 1);
+    try w.u(&blob, a, u8, 0);
+    var f = Fix.init(1, 2);
+    f.kv("general.architecture", .{ .string = "deepseek" });
+    f.kv("deepseek.lecore.bits", .{ .uint32 = 2 });
+    const n: u64 = blob.items.len;
+    f.tensor("blk.0.ffn_exps_vq.blob", &.{n}, .vq_blob, 0);
+    const header = f.len;
+    f.finish(32, blob.items.len);
+    const data = std.mem.alignForward(usize, header, 32);
+    @memcpy(f.bytes[data..][0..blob.items.len], blob.items);
+    var load = try admit(a, f.slice(), "ds41-vq.gguf");
+    defer load.deinit();
+    try std.testing.expectEqual(Family.deepseek_v41, load.report.family);
+    try std.testing.expectEqual(@as(usize, 4), load.report.codebook_entries);
+    try std.testing.expectEqual(@as(u8, 2), load.report.lecore_bits);
+    var row: [8]f32 = undefined;
+    _ = try lecore.dequant(blob.items, 0, .gate, 1, 8, &row);
 }

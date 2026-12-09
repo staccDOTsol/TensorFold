@@ -117,13 +117,18 @@ pub fn q4k(block: []const u8, out: []f32) error{Truncated}!void {
     }
 }
 
-/// Lecore VQ: an index into a caller-supplied codebook. bits are 10, 11, 12 or 13. No codebook is invented.
+/// One decoded Lecore weight. The DQVL blob reader is `core/lecore_vq.zig`; this is `codebook[index] * gain` for one lane.
 pub fn lecoreVq(index: u16, bits: u8, codebook: []const f32) error{ Bits, MissingCodebook, Index }!f32 {
     if (bits < 10 or bits > 13) return error.Bits;
     const n: usize = @as(usize, 1) << @intCast(bits);
     if (codebook.len < n) return error.MissingCodebook;
     if (index >= n) return error.Index;
     return codebook[index];
+}
+
+/// Eight lanes of one Lecore group: `out[d] = codebook[d] * gain`.
+pub fn lecoreGroup(code: *const [8]f32, gain: f32, out: *[8]f32) void {
+    for (out, code) |*o, c| o.* = c * gain;
 }
 
 fn halfBytes(h: u16) [2]u8 {
@@ -181,4 +186,10 @@ test "dequant: Q4_K and IQ4_NL blocks, and lecore VQ refuses a missing codebook"
     var book: [1024]f32 = std.mem.zeroes([1024]f32);
     book[7] = 1.5;
     try std.testing.expectEqual(@as(f32, 1.5), try lecoreVq(7, 10, &book));
+    var group: [8]f32 = .{ 1, 0, -2, 0, 0, 0, 0, 4 };
+    var got8: [8]f32 = undefined;
+    lecoreGroup(&group, 0.5, &got8);
+    try std.testing.expectEqual(@as(f32, 0.5), got8[0]);
+    try std.testing.expectEqual(@as(f32, -1), got8[2]);
+    try std.testing.expectEqual(@as(f32, 2), got8[7]);
 }
