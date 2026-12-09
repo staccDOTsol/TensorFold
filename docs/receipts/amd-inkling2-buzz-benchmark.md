@@ -332,6 +332,8 @@ One isolated TensorFold Vulkan worker on the same Radeon 8060S and same Huihui a
 | context-sweep-4096 | original-growth | 4096 | 30000 | 33804 | 60 | 0 | 1532.47 | 4.90 | 34.40 | exact marker recovered (HTTP 200) |
 | context-sweep-8192 | original-growth | 8192 | 12000 | 13547 | 60 | 0 | 1812.89 | 45.40 | 8.79 | exact marker recovered (HTTP 200) |
 | context-sweep-8192 | original-growth | 8192 | 30000 | 33804 | 60 | 0 | 1554.11 | 4.90 | 33.88 | exact marker recovered (HTTP 200) |
+| context-sweep-reserve-8192 | one-reservation-per-turn | 8192 | 30000 | 33804 | 60 | 0 | 1618.16 | 39.70 | 22.60 | exact marker recovered (HTTP 200) |
+| context-sweep-reserve-8192 | one-reservation-per-turn | 8192 | 60000 | 67554 | 60 | 0 | 1355.04 | 32.60 | 51.97 | exact marker recovered (HTTP 200) |
 | context-sweep-selected-8192 | original-growth | 8192 | 60000 | 67554 | 60 | 0 | 1361.05 | 3.10 | 69.05 | exact marker recovered (HTTP 200) |
 | context-sweep-selected-8192 | original-growth | 8192 | 115000 | 129427 | 60 | 0 | 1041.35 | 2.00 | 154.64 | exact marker recovered (HTTP 200) |
 
