@@ -281,3 +281,17 @@ test "GGUF block decode: Q6_K source values preserve negative zero and refuse in
     try t.expectError(error.NonFiniteQuantScale, q.decodeBlock(.q6_k, &src, &output));
     try t.expectEqualSlices(u8, std.mem.asBytes(&expected), std.mem.asBytes(&output));
 }
+
+test "GGUF block decode: Q5_K matches the independent source values" {
+    var src: [176]u8 = @splat(0);
+    std.mem.writeInt(u16, src[0..2], 0x3c00, .little);
+    src[4] = 1;
+    src[48] = 0x03;
+    var output: [256]f32 = undefined;
+    try q.decodeBlock(.q5_k, &src, &output);
+    try t.expectEqual(@as(f32, 3), output[0]);
+    for (output, 0..) |actual, i| {
+        const expected: f32 = @floatCast(try ref.value(.q5_k, &src, i));
+        try t.expectEqual(@as(u32, @bitCast(expected)), @as(u32, @bitCast(actual)));
+    }
+}

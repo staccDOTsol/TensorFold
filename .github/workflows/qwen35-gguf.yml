@@ -1,0 +1,28 @@
+name: Qwen3.5 GGUF greedy
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hello:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.0
+      - name: Greedy Hello against llama.cpp CPU token ids
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/qwen35
+          curl -fsSL -o /tmp/qwen35/Qwen3.5-0.8B-Q4_K_M.gguf \
+            https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf
+          zig test -OReleaseFast zig/src/core/qwen35_gguf.zig --test-filter 'Qwen3.5-0.8B'

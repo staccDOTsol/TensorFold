@@ -120,3 +120,34 @@ Root `pytest` collects the same files; without numpy the GGUF tests skip rather 
 The sampler call, the resident-weight fit, and the KV cache were checked on Linux with CPython 3.12 and numpy.
 This host still cannot import `mlx` or allocate an MPS tensor, so the M3 Pro numbers (mlx 0.32.5, mlx-lm 0.32.2,
 torch 2.15.0) are from the run that found the bugs, not a re-run of this revision.
+
+## Quantized GGUF on MLX and MPS, checked against llama.cpp
+
+`MlxBackend` now reads a quantized GGUF itself (`tensorfold_backends/mlx_gguf.py`); no conversion step and no mlx-lm.
+Q8_0, Q4_0, Q4_1, Q4_K and Q5_K blocks repack bit-exactly into MLX affine groups of 32 (same integers, scale `d*sc`,
+bias `-dmin*m`) and run through `mx.quantized_matmul`. Q6_K has 16-wide sub-blocks that MLX groups cannot express,
+so its GGUF bytes stay on the GPU: decode reads them through a Metal matvec (`_Q6K_MATVEC`), prefill expands one matrix
+per matmul in a compiled graph. Other quant types are expanded once at load and listed in `MlxGGUF.expanded`.
+Architectures are the dense, bias-free qwen3/llama GGUFs the MPS path already decodes; Qwen3.5 DeltaNet, Qwen4 MoE
+and gemma GGUFs are refused, not approximated.
+
+The MPS backend keeps GGUF blocks packed on the GPU (`torch_dequant.py`) and expands them per matmul, or once to
+float16 when that copy fits beside the KV cache (`resident="auto"`, the default; `packed` and `fp16` force either).
+
+`scripts/apple/compare_llama.py` checks both backends against llama.cpp through `scripts/apple/llama_ref.c`
+(build: `clang -O2 -Wno-deprecated-declarations -I/opt/homebrew/include scripts/apple/llama_ref.c -L/opt/homebrew/lib -lllama -lggml -lggml-base -Wl,-rpath,/opt/homebrew/lib -o llama_ref`).
+Both sides see llama.cpp's token ids for `scripts/apple/ref_prompt.txt` (244 tokens). Measured on an M5 Pro (24 GB),
+llama.cpp build 12977 on Metal, float16 activations:
+
+| Model | Backend | top-1 agree | KL mean (ref ‖ ours) | KL max | greedy vs llama.cpp | decode tok/s (llama.cpp) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Qwen/Qwen3-0.6B Q8_0 | MLX | 99.6% | 1.7e-5 | 6.8e-5 | 64/64 equal | 232 (205-232) |
+| Qwen/Qwen3-0.6B Q8_0 | MPS fp16-resident | 99.6% | 1.6e-5 | 1.9e-4 | 64/64 equal | 55.6 |
+| Qwen/Qwen3-0.6B Q8_0 | MPS packed | 99.6% | 1.6e-5 | 1.9e-4 | 64/64 equal | 11.0 |
+| staccs/Qwen3-4B-Instruct-2507-Qwencoin Q4_K_M | MLX | 98.8% | 1.1e-4 | 1.4e-3 | first 52 of 64 equal | 65.6 (83.2) |
+| staccs/Qwen3-4B-Instruct-2507-Qwencoin Q4_K_M | MPS fp16-resident | 98.8% | 9.8e-5 | 1.3e-3 | 32/32 equal | 19.5 |
+| staccs/Qwen3-4B-Instruct-2507-Qwencoin Q4_K_M | MPS packed | 98.8% | 9.8e-5 | 1.3e-3 | 32/32 equal | 0.7 |
+
+MLX prefill ran at 1946 tok/s on the 4B (llama.cpp 771-1780) and 12.8k tok/s on the 0.6B. The 4B greedy stream leaves
+llama.cpp at token 52 because the Q6_K matvec sums in a different order than llama.cpp's kernel; teacher-forced KL is
+unchanged. Packed MPS is a fit-anything path: it re-expands every matrix on every token.

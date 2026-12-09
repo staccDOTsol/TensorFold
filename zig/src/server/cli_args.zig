@@ -96,6 +96,7 @@ pub const Args = struct {
     rope_yarn: ?f64 = null, // YaRN with this factor over the checkpoint's trained window (Qwen3.5/3.6 on CUDA)
     record: ?[]const u8 = null, // drafter training rows written under this folder
     kv_cache: []const u8 = "bf16", // fp8: e4m3 attention caches with a scale a row, about twice the context
+    kv: @import("kv_budget.zig").Mode = .exact, // --kv budget; the served cache stays the checkpoint format
     prompt_precision: []const u8 = "bf16", // int8: prompt matmuls quantize their inputs to int8 a 64-input group
     slide_forget: bool = false,
     slide: bool = false, // Sliding Weights learns what /v1/slide/learn is told into the served weights, live

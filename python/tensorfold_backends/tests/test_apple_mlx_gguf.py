@@ -103,7 +103,7 @@ class MlxTests(unittest.TestCase):
             self.assertTrue(np.allclose(got, want, rtol=1e-3, atol=2e-3), msg=float(np.abs(got - want).max()))
             out = model.greedy(tokens[:2], 3)
             self.assertEqual(out["ids"][0], int(np.argmax(want[1])))
-            self.assertEqual(dict(model.kinds), {"vector": 11, "Q8_0->mlx8": 16})
+            self.assertEqual(dict(model.kinds), {"vector": 9, "Q8_0->mlx8": 16})
 
 
 @unittest.skipUnless(np is not None and torch is not None, "torch is not installed")

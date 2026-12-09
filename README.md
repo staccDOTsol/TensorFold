@@ -105,9 +105,9 @@ download models, and start and stop local servers through Model Context Protocol
 - [Living Weights (experimental)](docs/living-weights.md): teach a running model new facts in its own weights.
 - [Control vectors](docs/control-vectors.md): steer Qwen3.8-27B on Metal with `--glp FILE` and `--glp-alpha ALPHA`, the vector file's format and how one is brought.
 - [Installation runbook](RUNBOOK.md): macOS and CUDA installation, paired Metal serving and troubleshooting.
-- [Apple Silicon MLX and MPS](docs/apple-silicon.md): quantized mlx-lm and PyTorch MPS backends, plus the CPU GGUF path.
 - [ROCm](docs/rocm.md): Linux gfx1151 build, the 8060S memory pool, Windows HIP SDK 7.2, quantized decode.
-- [Backend interface](docs/backend.md): one registry, ordered rocm, mlx, mps, cpu.
+- [Backend interface](docs/backend.md): the registry MLX, MPS, ROCm and CPU plug into.
+- [Apple Silicon MLX and MPS](docs/apple-silicon.md): quantized mlx-lm and PyTorch MPS backends for a 36 GB Mac.
 - [Windows](docs/WINDOWS.md), [TensorFold Web](docs/web.md) and [the Mac app](app/README.md).
 - [API](docs/api.md), [Cortheon mode](docs/cortheon.md) and [known issues](docs/known-issues.md).
 - [Claude Code](docs/claude-code.md): point it at a local server, name its model, and keep its prompt prefix cacheable.
