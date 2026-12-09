@@ -5,7 +5,7 @@ Set-Location $Root
 $Arch = if ($env:GPU_TARGETS) { $env:GPU_TARGETS } elseif ($env:AMDGPU_TARGETS) { $env:AMDGPU_TARGETS } else { "gfx1151" }
 $env:GPU_TARGETS = $Arch
 $LlamaTag = if ($env:LLAMA_TAG) { $env:LLAMA_TAG } else { "b13095" }
-$SccacheSha = "1a2b19e68170ce500784a9d252c2c63eeca37fe5649bccb6a6bc681072241a34"
+$SccacheSha = "1a2b19e68170ce500784a9d252c2a63eeca37fe5649bccb6a6bc681072241a34"
 $SccacheZip = Join-Path $env:RUNNER_TEMP "sccache.zip"
 $SccacheDir = Join-Path $env:RUNNER_TEMP "sccache-bin"
 New-Item -ItemType Directory -Force -Path $SccacheDir | Out-Null

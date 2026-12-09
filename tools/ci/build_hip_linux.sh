@@ -23,6 +23,7 @@ if [[ ! -x /opt/rocm/bin/hipcc ]] && ! command -v hipcc >/dev/null 2>&1; then
   apt-get update
   apt-get install -y hipcc rocm-hip-runtime-dev rocm-llvm
 fi
+apt-get install -y --no-install-recommends hipblas-dev rocblas-dev
 
 if [[ -x /opt/rocm/bin/hipcc ]]; then
   HIPCC=/opt/rocm/bin/hipcc
@@ -53,6 +54,7 @@ cmake -S "$src" -B "$src/build-hip" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DGGML_NATIVE=OFF \
   -DLLAMA_CURL=OFF \
+  -DCMAKE_PREFIX_PATH=/opt/rocm \
   -DLLAMA_BUILD_TESTS=ON \
   -DCMAKE_C_COMPILER_LAUNCHER=ccache \
   -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \

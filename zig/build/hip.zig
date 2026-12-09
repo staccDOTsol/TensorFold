@@ -512,7 +512,10 @@ pub fn compile(b: *std.Build, cc: Hipcc, arch: []const u8, source: std.Build.Laz
 fn deviceBitcode(b: *std.Build, root: []const u8, override: ?[]const u8) []const u8 {
     if (override) |path| return path;
     const bundled = b.fmt("{s}/amdgcn/bitcode", .{root});
-    if (std.Io.Dir.accessAbsolute(b.graph.io, bundled, .{})) |_| return bundled else |_| {}
+    // accessAbsolute asserts an absolute path. A missing hipcc leaves root relative.
+    if (std.fs.path.isAbsolute(bundled)) {
+        if (std.Io.Dir.accessAbsolute(b.graph.io, bundled, .{})) |_| return bundled else |_| {}
+    }
     return b.fmt("{s}/lib/llvm/amdgcn/bitcode", .{root});
 }
 

@@ -74,19 +74,19 @@ def _inspect(args):
 
 
 def _generate(args):
+    if args.backend == "mps" and not args.tokens:
+        raise UnsupportedDtype("mps generate needs --tokens; text prompts go through --backend mlx")
+    if args.backend == "mlx" and not args.prompt:
+        raise UnsupportedDtype("mlx generate needs --prompt")
     backend = get(args.backend)
     budget = M3_PRO_BYTES
     if args.backend == "mlx":
-        if not args.prompt:
-            raise UnsupportedDtype("mlx generate needs --prompt")
         loaded = backend.load(
             args.model, trust_repo_code=args.trust_repo_code, context=args.context, budget=budget,
         )
         result = backend.generate(loaded, args.prompt, max_tokens=args.max_tokens, context=args.context)
         print(result["text"])
         return 0
-    if not args.tokens:
-        raise UnsupportedDtype("mps generate needs --tokens; text prompts go through --backend mlx")
     ids = [int(part) for part in args.tokens.split(",") if part != ""]
     device = args.device or None
     loaded = backend.load(args.model, device=device, context=args.context, budget=budget)
