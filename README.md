@@ -305,3 +305,11 @@ Thank you to everyone who has sent TensorFold a pull request, a measurement or a
 [@zweck](https://github.com/zweck).
 
 [docs/credits.md](docs/credits.md) names whose Python engine work each part of the native engine carries.
+
+<!-- amd-inkling2-buzz-bench:start -->
+## AMD Inkling 2 Mini: measured Buzz capacity
+
+Goose tool calls, original Vulkan versus TensorFold, and per-run settings: [AMD benchmark and all runs](https://github.com/staccDOTsol/TensorFold/blob/main/docs/receipts/amd-inkling2-buzz-benchmark.md). These are one-GPU Inkling 2 Mini results, not 594B Inkling 2 Small or a QWork benchmark.
+
+**68.08 generated tok/s** max stable TensorFold aggregate at 2 concurrent requests versus **27.53 tok/s** original-runtime max (2.47x). Radeon 8060S, same input GGUF, warm process, 4K context per slot, greedy, 384-token cap, draft off. Full tables keep rejected and failed runs.
+<!-- amd-inkling2-buzz-bench:end -->
