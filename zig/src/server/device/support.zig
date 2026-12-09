@@ -1,6 +1,7 @@
 //! What runs here: this binary's backends and families joined with the machine, and in words why not when nothing does.
 const std = @import("std");
 const machine = @import("machine.zig");
+const vgm = @import("vgm.zig");
 const Allocator = std.mem.Allocator;
 const Machine = machine.Machine;
 const Gpu = machine.Gpu;
@@ -173,9 +174,33 @@ fn hipBackend(a: Allocator, m: Machine, o: Offer) !Support {
         if (g.vendor != .amd) continue;
         var notes: std.ArrayList([]const u8) = .empty;
         if (g.gfx.len > 0) try notes.append(a, try std.fmt.allocPrint(a, "gfx target {s}", .{machine.gfxStem(g.gfx)}));
+        if (g.unified) if (vgm.visiblePool(g.memory)) |pool| {
+            const low = vgm.ds41(99 << 30);
+            const high = vgm.ds41(107 << 30);
+            try notes.append(a, "96 GB VGM: hipInfo totalGlobalMem is the budget; OS-visible RAM is not a cap");
+            try notes.append(a, try std.fmt.allocPrint(
+                a,
+                "abliterated DS4.1 1017 lecore VQ at 99 GB leaves {d} bytes, {d} FP8 KV tokens",
+                .{ low.headroom, low.kv_tokens },
+            ));
+            try notes.append(a, try std.fmt.allocPrint(
+                a,
+                "at 107 GB it leaves {d} bytes, {d} FP8 KV tokens, at the edge of 107.72 GB free",
+                .{ high.headroom, high.kv_tokens },
+            ));
+            return .{
+                .backend = "hip",
+                .gpu = i,
+                .formats = try formats(a, o.families, &.{}),
+                .notes = notes.items,
+                .budget = pool,
+                .budget_known = true,
+                .budget_rule = "96 GB VGM carve-out; measured hipInfo totalGlobalMem 107.87 GB (free 107.72 GB)",
+            };
+        };
         if (g.unified and g.memory > 0 and g.memory <= 8 << 30) {
             try notes.append(a, "the dedicated figure is a BIOS carve-out, not hipInfo totalGlobalMem");
-            try notes.append(a, "an 8060S reported 78.19 GB of 128 GB installed, above a 4 GB carve-out");
+            try notes.append(a, "a 96 GB VGM setting measured 107.87 GB total, above the OS-visible leftover");
             return .{
                 .backend = "hip",
                 .gpu = i,

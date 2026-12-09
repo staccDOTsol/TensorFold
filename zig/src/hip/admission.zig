@@ -127,11 +127,9 @@ pub fn plan(integrated: bool, card: MemInfo, text: ?[]const u8, vram: ?u64, env:
     const source = sourceOf(integrated, card, vram);
     var c = if (source == .host) counts(true, card, text) catch return error.HostMemoryUnavailable else card;
     const shared = source == .host;
-    // hipInfo totalGlobalMem can sit below installed RAM (8060S: 78.19 GB visible, 128 GB installed, 4 GB carve-out).
-    if (shared and card.total > 0 and c.total > card.total) {
-        c.available = @min(card.available, c.available);
-        c.total = card.total;
-    }
+    // The driver's totalGlobalMem is the pool. A VGM carve-out leaves the OS only the leftover, so that
+    // leftover is not a cap. A small BIOS carve-out whose driver total is below OS RAM is not inflated either.
+    if (shared and vram != null and card.total > 0 and driverPool(card, c, vram.?)) c = card;
     const reserve = reserveBytes(env.reserve, c.total, shared) catch return error.BadReserve;
     const limit = limitBytes(env.limit) catch return error.BadLimit;
     const pool: Pool = .{
@@ -142,6 +140,13 @@ pub fn plan(integrated: bool, card: MemInfo, text: ?[]const u8, vram: ?u64, env:
         .unified = shared,
     };
     return .{ .pool = pool, .source = source };
+}
+
+/// Use hipInfo's total when it is the real pool: a large VGM window, or a driver total below OS RAM.
+fn driverPool(card: MemInfo, host: MemInfo, vram: u64) bool {
+    const gib: u64 = 1 << 30;
+    if (vram > 8 * gib and card.total + vram / 32 >= vram) return true;
+    return card.total > 0 and card.total < host.total;
 }
 
 /// An integrated GPU counts its own memory only when the card's total is the firmware's dedicated VRAM, within a 32nd.
@@ -263,13 +268,21 @@ test "a carve-out needs the card's total to be the dedicated VRAM: not past it, 
     const big = "MemTotal: 127926272 kB\nMemAvailable: 115343360 kB\n";
     const shared = plan(true, .{ .total = 60 * g, .available = 59 * g }, big, g / 2, .{ .reserve = "1" });
     try std.testing.expectError(error.BadReserve, shared); // shared memory keeps its floor of 2
-    // 8060S shape: 4 GiB BIOS carve-out, driver pool below installed RAM. The pool is the driver's, not MemTotal.
+    // Small BIOS carve-out: the driver pool is below OS RAM, and OS RAM is not the budget.
     const installed = "MemTotal: 134217728 kB\nMemAvailable: 117440512 kB\n"; // 128 GiB, 112 GiB available
     const halo = try plan(true, .{ .total = 80 * g, .available = 76 * g }, installed, 4 * g, .{});
     try std.testing.expectEqual(Source.host, halo.source);
     try std.testing.expect(halo.pool.unified);
     try std.testing.expectEqual(@as(u64, 80 * g), halo.pool.total);
     try std.testing.expectEqual(@as(u64, 76 * g), halo.pool.free);
+    // DESKTOP-F7JEG1T: VGM 96 GB, hipInfo 107.87 GB total and 107.72 GB free, Windows RAM 31.6 GB.
+    const leftover = "MemTotal: 33135002 kB\nMemAvailable: 30000000 kB\n";
+    const total = (10787 * g) / 100;
+    const free = (10772 * g) / 100;
+    const vgm = try plan(true, .{ .total = total, .available = free }, leftover, 96 * g, .{});
+    try std.testing.expectEqual(total, vgm.pool.total);
+    try std.testing.expectEqual(free, vgm.pool.free);
+    try std.testing.expect(vgm.pool.total > 32 * g);
 }
 
 test "HIP memory settings: the platform parses unset, valid and malformed text" {

@@ -51,8 +51,8 @@ tar -xzf "tensorfold-$V-$PLATFORM.tar.gz"
 ### Linux with an AMD GPU (ROCm)
 
 There is no ROCm release archive. Build the HIP server for the GPU, then ask it what it can see.
-On a Ryzen AI MAX+ 395 (Radeon 8060S, gfx1151) the weight budget is hipInfo's pool, about 78 GB of 128 GB
-installed, above a 4 GB BIOS carve-out. Quantized checkpoints only. The steps are in [docs/rocm.md](docs/rocm.md).
+On a Ryzen AI MAX+ 395 (Radeon 8060S, gfx1151) with BIOS VGM at 96 GB, the weight budget is hipInfo's
+107.87 GB pool. Windows may show only the leftover RAM. Quantized checkpoints only. The steps are in [docs/rocm.md](docs/rocm.md).
 
 ```sh
 zig build native-hip -Dhip=true -Dhip-arch=gfx1151 -Doptimize=ReleaseFast

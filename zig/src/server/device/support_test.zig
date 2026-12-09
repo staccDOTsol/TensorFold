@@ -163,9 +163,15 @@ test "device support: no GPU, an Intel Mac, an AMD APU and an engine-less build 
     const on_hip = try support.derive(a, halo, hip);
     try t.expectEqualStrings("hip", on_hip.backend.?);
     try t.expect(halo.gpus[0].unified);
-    const window = halo.gpus[0].memory;
-    try t.expectEqual(window - window / 10, on_hip.budget); // 96 GiB window: a tenth is above the 4 GiB floor
-    try t.expect(std.mem.indexOf(u8, on_hip.budget_rule, "reported GPU window") != null);
+    const vgm = @import("vgm.zig");
+    try t.expectEqual(vgm.visible_96, on_hip.budget);
+    try t.expect(std.mem.indexOf(u8, on_hip.budget_rule, "107.87 GB") != null);
+    try t.expect(hasNote(on_hip, "OS-visible RAM is not a cap"));
+    try t.expect(hasNote(on_hip, "abliterated DS4.1"));
+    var leftover = halo;
+    leftover.ram = (316 << 30) / 10; // 31.6 GB, what Windows showed after the 96 GB VGM setting
+    const capped = try support.derive(a, leftover, hip);
+    try t.expectEqual(vgm.visible_96, capped.budget);
     var carved = halo;
     var gpus = [_]machine.Gpu{halo.gpus[0]};
     gpus[0].memory = 4 << 30; // the measured 8060S BIOS carve-out, not hipInfo's pool

@@ -9,13 +9,39 @@ The vectors live in `zig/src/server/device/dequant.zig`. A full-precision checkp
 
 ## The measured 8060S
 
-Windows 11 Pro, Radeon 8060S, gfx1151, 20 CUs, HIP SDK 7.2 at `C:\Program Files\AMD\ROCm\7.2`.
-`hipInfo` reports `totalGlobalMem` 78.19 GB. The machine has 128 GB installed and a 4 GB BIOS carve-out.
-The weight budget is 78.19 GB. It is not 128 GB, and it is not the 4 GB carve-out.
+Windows 11 Pro, DESKTOP-F7JEG1T, Radeon 8060S, gfx1151, 20 CUs, HIP SDK 7.2 at `C:\Program Files\AMD\ROCm\7.2`.
+With BIOS VGM set to 96 GB, `hipInfo` reports `totalGlobalMem` 107.87 GB and `hipMemGetInfo` free 107.72 GB.
+Windows then sees 31.6 GB of system RAM. That 31.6 GB is the leftover after the carve-out. It is not a cap.
+The weight budget is 107.87 GB. A dedicated figure of 8 GiB or less is still only a small BIOS carve-out, and
+`tensorfold device` does not turn that into a budget. Other VGM sizes need a fresh `hipInfo` reading. This 96 GB
+mapping is the one measurement.
 
-`tensorfold device` treats a gfx115x dedicated figure of 8 GiB or less as that carve-out and does not turn it into a
-budget. A larger reported window is the budget, still not installed RAM. When the HIP runtime is open, admission
-caps an integrated GPU at the driver's total when that total is below installed RAM.
+### DeepSeek-V4.1-Flash-1017, abliterated lecore VQ
+
+The quantized pack is about 99–107 GB, against 107.72 GB free.
+
+- At 99 GB of weights, headroom after a 512 MiB scratch reserve is about 8.2 GB.
+- At 107 GB, headroom is about 0.7 GB.
+- Planning KV is FP8 compressed, 61 layers times 576 bytes (512 kv-lora + 64 rope), 35136 bytes per token.
+  That is on the order of 2e5 tokens at 99 GB and a few thousand tokens at 107 GB.
+- The 107 GB end is at the edge: the weights fit in 107.87 GB, and the KV does not have room to grow.
+
+No BF16 or FP16 weight path. The pack stays lecore VQ.
+
+## llama.cpp with ggml-hip (GGUF companion)
+
+The GGUF members of the fleet (Q4_K_M, IQ4_NL, Q8_0, and the abliterated quants) can run beside TensorFold
+through llama.cpp's HIP backend. Quantized GGUF only. Do not point it at a BF16 or FP16 weight file.
+
+`scripts/windows/build-llama-cpp-hip.bat` configures `GGML_HIP=ON` and `AMDGPU_TARGETS=gfx1151` against
+HIP SDK 7.2. From a prompt that already has `cl.exe`:
+
+```bat
+git clone --depth 1 https://github.com/ggml-org/llama.cpp
+cd llama.cpp
+..\TensorFold\scripts\windows\build-llama-cpp-hip.bat
+build-hip\bin\Release\llama-cli.exe -m model-Q4_K_M.gguf -n 32
+```
 
 ## Linux
 
