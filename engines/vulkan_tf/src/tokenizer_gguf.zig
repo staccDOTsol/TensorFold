@@ -7,6 +7,29 @@ const packPair = owner.packPair;
 const isExplicitInkling2Special = owner.isExplicitInkling2Special;
 const Tokenizer = owner.Tokenizer;
 
+/// True when `text` names the Inkling family. The circuit label `inkling_sha256_sparse` does not.
+pub fn mentionsInklingFamily(text: []const u8) bool {
+    const circuit = "inkling_sha256_sparse";
+    var rest = text;
+    while (std.mem.indexOf(u8, rest, "inkling")) |at| {
+        const tail = rest[at..];
+        if (std.mem.startsWith(u8, tail, circuit)) {
+            rest = tail[circuit.len..];
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+test "inkling_sha256_sparse is a circuit label, not the Inkling family" {
+    try std.testing.expect(!mentionsInklingFamily("inkling_sha256_sparse"));
+    try std.testing.expect(!mentionsInklingFamily("format=inkling_sha256_sparse"));
+    try std.testing.expect(mentionsInklingFamily("inkling"));
+    try std.testing.expect(mentionsInklingFamily("inkling2"));
+    try std.testing.expect(mentionsInklingFamily("inkling2_loop"));
+}
+
 pub const Methods = struct {
     pub fn loadFromGguf(a: std.mem.Allocator, gf: *gguf.GgufFile) !Tokenizer {
         var td = try gf.readTokenizer(a);
@@ -95,8 +118,8 @@ pub const Methods = struct {
             std.mem.indexOf(u8, td.pre, "o200k") != null or
             std.mem.indexOf(u8, td.pre, "gpt2") != null or
             std.mem.indexOf(u8, td.pre, "llama3") != null or
-            std.mem.indexOf(u8, td.pre, "inkling") != null or
-            std.mem.indexOf(u8, arch, "inkling") != null)
+            mentionsInklingFamily(td.pre) or
+            mentionsInklingFamily(arch))
         {
             tok.max_digit_run = 3;
         }
