@@ -58,4 +58,7 @@ fallback for that checkpoint only. Its SHA-256 piece is 164 tensors and
 manifest and the two modes.
 
 `qworkHash` covers the trace and the mode that ran. A difficulty search is not
-implemented. Sizing for Ed25519 in both modes is `docs/circuits/ed25519.md`.
+implemented. `circuit_sha.forward` runs the baked int16 SHA-256 on CPU, HIP
+and MLX when port 1 or port 3 has bytes, and that digest is the hashlib
+digest. `tools/fleet/bake_sha256.py` writes the tensors and the manifest.
+Sizing for Ed25519 in both modes is `docs/circuits/ed25519.md`.

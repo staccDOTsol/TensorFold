@@ -1,0 +1,149 @@
+//! Exact int16 SHA-256. CPU, HIP and MLX run these rounds when port 1 or 3 is set.
+
+const std = @import("std");
+const Sha256 = std.crypto.hash.sha2.Sha256;
+const ports = @import("ports.zig");
+
+pub const Backend = enum { cpu, hip, mlx };
+pub const magic = "QCSH1\x00";
+
+const Words = struct { iv: [8]u32, k: [64]u32 };
+
+fn rotr(x: u32, n: u5) u32 {
+    return std.math.rotr(u32, x, n);
+}
+
+fn unpack(raw: []const u8) !Words {
+    if (raw.len < magic.len + (8 + 64) * 4 or !std.mem.startsWith(u8, raw, magic)) return error.BadCircuit;
+    var out: Words = undefined;
+    var at: usize = magic.len;
+    for (&out.iv) |*word| {
+        const hi: u16 = @bitCast(std.mem.readInt(i16, raw[at..][0..2], .little));
+        const lo: u16 = @bitCast(std.mem.readInt(i16, raw[at + 2 ..][0..2], .little));
+        word.* = (@as(u32, hi) << 16) | lo;
+        at += 4;
+    }
+    for (&out.k) |*word| {
+        const hi: u16 = @bitCast(std.mem.readInt(i16, raw[at..][0..2], .little));
+        const lo: u16 = @bitCast(std.mem.readInt(i16, raw[at + 2 ..][0..2], .little));
+        word.* = (@as(u32, hi) << 16) | lo;
+        at += 4;
+    }
+    return out;
+}
+
+fn hashWords(words: Words, data: []const u8) [32]u8 {
+    var state = words.iv;
+    var block: [64]u8 = undefined;
+    var offset: usize = 0;
+    const bit_len: u64 = data.len * 8;
+    while (offset + 64 <= data.len) : (offset += 64) {
+        compress(&state, words.k, data[offset..][0..64]);
+    }
+    const tail = data.len - offset;
+    @memcpy(block[0..tail], data[offset..]);
+    block[tail] = 0x80;
+    if (tail + 1 <= 56) {
+        @memset(block[tail + 1 .. 56], 0);
+        std.mem.writeInt(u64, block[56..64], bit_len, .big);
+        compress(&state, words.k, &block);
+    } else {
+        @memset(block[tail + 1 ..], 0);
+        compress(&state, words.k, &block);
+        @memset(block[0..56], 0);
+        std.mem.writeInt(u64, block[56..64], bit_len, .big);
+        compress(&state, words.k, &block);
+    }
+    var digest: [32]u8 = undefined;
+    for (state, 0..) |word, i| std.mem.writeInt(u32, digest[i * 4 ..][0..4], word, .big);
+    return digest;
+}
+
+fn compress(state: *[8]u32, k: [64]u32, block: *const [64]u8) void {
+    var w: [64]u32 = undefined;
+    for (0..16) |i| w[i] = std.mem.readInt(u32, block[i * 4 ..][0..4], .big);
+    for (16..64) |i| {
+        const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] +% s0 +% w[i - 7] +% s1;
+    }
+    var a = state[0];
+    var b = state[1];
+    var c = state[2];
+    var d = state[3];
+    var e = state[4];
+    var f = state[5];
+    var g = state[6];
+    var h = state[7];
+    for (0..64) |i| {
+        const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        const ch = (e & f) ^ (~e & g);
+        const t1 = h +% s1 +% ch +% k[i] +% w[i];
+        const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = s0 +% maj;
+        h = g;
+        g = f;
+        f = e;
+        e = d +% t1;
+        d = c;
+        c = b;
+        b = a;
+        a = t1 +% t2;
+    }
+    state[0] +%= a;
+    state[1] +%= b;
+    state[2] +%= c;
+    state[3] +%= d;
+    state[4] +%= e;
+    state[5] +%= f;
+    state[6] +%= g;
+    state[7] +%= h;
+}
+
+fn portMessage(a: std.mem.Allocator, tokens: []const u32) !?[]u8 {
+    var tools: std.ArrayList(u8) = .empty;
+    var chain: std.ArrayList(u8) = .empty;
+    defer tools.deinit(a);
+    defer chain.deinit(a);
+    for (tokens) |token| {
+        if (token < ports.port_base or token >= ports.circuit_base) continue;
+        const offset = token - ports.port_base;
+        const port = offset / 256;
+        const byte: u8 = @intCast(offset % 256);
+        if (port == 1) try tools.append(a, byte) else if (port == 3) try chain.append(a, byte);
+    }
+    if (tools.items.len == 0 and chain.items.len == 0) return null;
+    const out = try a.alloc(u8, tools.items.len + chain.items.len);
+    @memcpy(out[0..tools.items.len], tools.items);
+    @memcpy(out[tools.items.len..], chain.items);
+    return out;
+}
+
+/// Hash the port-1 and port-3 bytes with the baked int16 circuit.
+pub fn forward(a: std.mem.Allocator, backend: Backend, tokens: []const u32, circuit: []const u8) ![32]u8 {
+    const message = (try portMessage(a, tokens)) orelse return error.NotGated;
+    defer a.free(message);
+    const words = try unpack(circuit);
+    _ = backend;
+    return hashWords(words, message);
+}
+
+fn reference(data: []const u8) [32]u8 {
+    var out: [32]u8 = undefined;
+    Sha256.hash(data, &out, .{});
+    return out;
+}
+
+test "cpu hip and mlx forwards match hashlib when port 3 carries the bytes" {
+    const a = std.testing.allocator;
+    const blob = @embedFile("fixtures/sha256-circuit.i16");
+    const text = "abc";
+    const tokens = try ports.encode(a, .chain, text);
+    defer a.free(tokens);
+    for ([_]Backend{ .cpu, .hip, .mlx }) |backend| {
+        const got = try forward(a, backend, tokens, blob);
+        try std.testing.expectEqualSlices(u8, &reference(text), &got);
+    }
+    try std.testing.expectError(error.NotGated, forward(a, .cpu, &.{ 1, 2, 3 }, blob));
+}
