@@ -314,3 +314,25 @@ Runtime knobs:
 | 4/20 | — | 503 | — | — | — | — | 0.00 | admission rejected |
 
 This does not benchmark QWork, Leanify enforcement, 594B Inkling 2 Small, or Metal. The tested checkpoint is not automatically the weight file in another model card.
+
+<!-- long-context-addendum:start -->
+## Long-context prefill chunk sweep
+
+Largest verified synthetic exact-recall input: **129,427 prompt tokens**. Configured ceiling for that run was **131,072** including output; a configured limit is not a verified input length. The selected prefill chunk was **8,192** on the matched ~13.5K-token workload.
+
+One isolated TensorFold Vulkan worker on the same Radeon 8060S and same Huihui abliterated input as above, with two idle short replicas retained. Configured device reserve: 12,288 MiB. One request at a time, no draft. Greedy, seed 42, top-p 1, 192 output tokens max, thinking budget 48. Each synthetic prompt uses a new early marker; cached token usage is explicitly reported. This measures exact recall on a controlled filler prompt, not broad long-context quality, and changes prefill batching, not multi-request decode batching.
+
+| Run | Build behavior | Prefill chunk | Filler items | Actual prompt | Generated | Cached | Uncached prefill t/s | Decode t/s | Wall s | Result |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| context-sweep-2048 | original-growth | 2048 | 12000 | 13547 | 60 | 0 | 1783.54 | 44.90 | 8.92 | exact marker recovered (HTTP 200) |
+| context-sweep-2048 | original-growth | 2048 | 30000 | 33804 | 60 | 0 | 1461.93 | 4.90 | 35.28 | exact marker recovered (HTTP 200) |
+| context-sweep-2048 | original-growth | 2048 | 60000 | 67554 | 60 | 0 | 1282.87 | 3.10 | 72.08 | exact marker recovered (HTTP 200) |
+| context-sweep-2048 | original-growth | 2048 | 120000 | — | — | — | — | — | 0.06 | request or exact recall failed (HTTP 400) |
+| context-sweep-4096 | original-growth | 4096 | 12000 | 13547 | 60 | 0 | 1725.98 | 45.40 | 9.16 | exact marker recovered (HTTP 200) |
+| context-sweep-4096 | original-growth | 4096 | 30000 | 33804 | 60 | 0 | 1532.47 | 4.90 | 34.40 | exact marker recovered (HTTP 200) |
+| context-sweep-8192 | original-growth | 8192 | 12000 | 13547 | 60 | 0 | 1812.89 | 45.40 | 8.79 | exact marker recovered (HTTP 200) |
+| context-sweep-8192 | original-growth | 8192 | 30000 | 33804 | 60 | 0 | 1554.11 | 4.90 | 33.88 | exact marker recovered (HTTP 200) |
+| context-sweep-selected-8192 | original-growth | 8192 | 60000 | 67554 | 60 | 0 | 1361.05 | 3.10 | 69.05 | exact marker recovered (HTTP 200) |
+| context-sweep-selected-8192 | original-growth | 8192 | 115000 | 129427 | 60 | 0 | 1041.35 | 2.00 | 154.64 | exact marker recovered (HTTP 200) |
+
+<!-- long-context-addendum:end -->
