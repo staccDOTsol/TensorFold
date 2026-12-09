@@ -9,7 +9,7 @@ const Server = @import("server.zig").Server;
 const chat = @import("chat.zig");
 const openai = @import("openai.zig");
 const Memo = @import("prompt_memo.zig").Memo;
-const template = @import("template");
+const template_engine = @import("template");
 const a = std.testing.allocator;
 const t = std.testing;
 
@@ -358,8 +358,8 @@ const named_default = @embedFile("fixtures/control_tokens/chatml.jinja");
 
 test "prompt memo: a clock-reading tool_use template beside a static default is never kept" {
     // Both paths render strftime_now('%S'); a live clock could tick between them, so freeze it.
-    template.methods.frozen_clock = .{ .sec = 1_765_300_000, .usec = 0 };
-    defer template.methods.frozen_clock = null;
+    template_engine.methods.frozen_clock = .{ .sec = 1_765_300_000, .usec = 0 };
+    defer template_engine.methods.frozen_clock = null;
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const alloc = arena.allocator();
