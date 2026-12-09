@@ -173,5 +173,6 @@ test {
     _ = @import("gguf_test.zig");
     _ = @import("lecore_vq.zig");
     _ = @import("gguf_gemv.zig");
+    _ = @import("qwen35_gguf.zig");
     _ = affine;
 }
