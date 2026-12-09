@@ -355,11 +355,12 @@ test "prompt memo: concurrent requests keep it within its bounds" {
 
 const named_default = @embedFile("fixtures/control_tokens/chatml.jinja");
 
+// The clock read never renders, so both paths agree across a second boundary; the memo still refuses on the name.
 test "prompt memo: a clock-reading tool_use template beside a static default is never kept" {
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const alloc = arena.allocator();
-    var p = try Pair.initNamed(alloc, named_default, "{{- strftime_now('%S') -}}" ++ named_default);
+    var p = try Pair.initNamed(alloc, named_default, "{%- if false %}{{ strftime_now('%S') }}{% endif -%}" ++ named_default);
     defer p.deinit();
     try t.expectEqual(@as(?[]const u8, null), p.memo.prompt_memo.template);
     for (0..2) |_| for ([_]Spec{ .{ .tools = true }, .{} }) |spec| try t.expect(try same(&p, alloc, spec));
