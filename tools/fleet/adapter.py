@@ -6,7 +6,7 @@ natives, qwen3 bf16 from ``families/qwen3/native.zig``). ``mlx`` is the ``mlx-*`
 subset of ``zig/src/native/metal_families.zig``, plus DeepSeek-V4.1's Metal
 entry (``families/deepseek_v41/metal/entry.zig``). ``cpu`` is
 ``zig/src/native/cpu.zig``. Inkling's HIP loader admits formats the HIP host
-does not register (``families/inkling2/hip_native.zig``).
+registers ``inkling2_loop`` for ``modelopt-nvfp4`` (``families/inkling2/hip_open.zig``).
 
 RECONCILE: no open pull request on this repository exposes an MPS runtime or an
 MLX runtime. ``mps`` is empty on purpose. The MLX column is the Metal weight
@@ -20,7 +20,7 @@ from __future__ import annotations
 RECONCILE = (
     "MPS and MLX runtimes are not on main (no open registry PR as of this "
     "branch). rocm/cpu/metal tables mirror zig/src/native/{hip.zig,cpu.zig,"
-    "metal_families.zig}. Inkling HIP is implemented but not in hip.zig."
+    "metal_families.zig}. Inkling HIP registers modelopt-nvfp4; other Inkling formats stay unwired."
 )
 
 
@@ -38,11 +38,12 @@ ROCM: dict[str, tuple[str, ...]] = {
     "qwen4_exp": ("mlx-q3g32", "mlx-q4g32", "mlx-q4g64", "mlx-q6g32", "mlx-q8g64", "tfq6", "modelopt-mixed"),
     "nemotron_h": ("mlx-q4g64", "mlx-q5g64", "mlx-q6g64", "mlx-q8g64"),
     "qwen3": ("bf16",),
+    "inkling2_loop": ("modelopt-nvfp4",),
 }
 
-# Loader exists; native/hip.zig does not list the family.
+# A loader exists for these formats; native/hip.zig does not serve them.
 ROCM_UNWIRED: dict[str, tuple[str, ...]] = {
-    "inkling2_loop": ("modelopt-nvfp4", "mxfp8", "mlx-q4g64", "exl3"),
+    "inkling2_loop": ("mxfp8", "mlx-q4g64", "exl3"),
     "inkling2": ("exl3",),
 }
 
@@ -101,7 +102,7 @@ def is_native(backend: str, engine: str | None, fmt: str) -> bool:
 
 
 def is_unwired(backend: str, engine: str | None, fmt: str) -> bool:
-    return backend == "rocm" and bool(engine) and fmt in ROCM_UNWIRED.get(engine, ()) and engine not in ROCM
+    return backend == "rocm" and bool(engine) and fmt in ROCM_UNWIRED.get(engine, ()) and fmt not in ROCM.get(engine, ())
 
 
 def can_dequant(backend: str, engine: str | None, fmt: str) -> bool:
