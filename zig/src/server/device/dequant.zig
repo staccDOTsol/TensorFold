@@ -1,5 +1,4 @@
-//! Quantized weights expanded on the fly. gfx1151 has no FP8 or MXFP4 tensor cores, so these
-//! values are what a HIP kernel multiplies after the decode. Full-precision checkpoints are not a path here.
+//! Quantized weights expanded on the fly. gfx1151 decodes FP8 and MXFP4 in software.
 const std = @import("std");
 
 pub const Kind = enum { fp8_e4m3, mxfp4, gguf_q8_0, gguf_q4_k, gguf_iq4_nl, lecore_vq };
@@ -117,7 +116,7 @@ pub fn q4k(block: []const u8, out: []f32) error{Truncated}!void {
     }
 }
 
-/// One decoded Lecore weight. The DQVL blob reader is `core/lecore_vq.zig`; this is `codebook[index] * gain` for one lane.
+/// One Lecore lane: `codebook[index]` times the gain. The blob reader is core/lecore_vq.zig.
 pub fn lecoreVq(index: u16, bits: u8, codebook: []const f32) error{ Bits, MissingCodebook, Index }!f32 {
     if (bits < 10 or bits > 13) return error.Bits;
     const n: usize = @as(usize, 1) << @intCast(bits);

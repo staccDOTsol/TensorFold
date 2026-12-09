@@ -2,8 +2,6 @@
 
 from pathlib import Path
 
-import numpy as np
-
 from . import dense
 from .errors import BackendUnavailable, MemoryFitError, UnsupportedDtype
 from .gguf_dequant import dequantize_tensor
@@ -102,6 +100,7 @@ class _Loaded:
             return self._cache[name]
         info = self._gguf.tensor(name)
         raw = self._gguf.read_tensor(info, self._handle)
+        import numpy as np
         array = dequantize_tensor(info, raw).astype(np.float32, copy=False)
         self.reads += 1
         if self._cache is not None:

@@ -70,7 +70,7 @@ pub fn check(blob: []const u8) Error!Summary {
 pub fn slot(blob: []const u8, expert: usize, which: Which) Error!u64 {
     const head = try check(blob);
     if (expert >= head.experts) return error.BadNexp;
-    return u64at(blob, 16 + (expert * 3 + @intFromEnum(which)) * 8);
+    return u64at(blob, 16 + (expert * 3 + @backingInt(which)) * 8);
 }
 
 const Opened = struct {
@@ -202,7 +202,7 @@ pub fn summarize(blob: []const u8) Error!Summary {
     var e: usize = 0;
     while (e < head.experts) : (e += 1) {
         for (0..3) |w| {
-            const off = try slot(blob, e, @enumFromInt(w));
+            const off = try slot(blob, e, @fromBackingInt(@intCast(w)));
             if (off == 0) continue;
             if (@as(usize, @intCast(off)) + 16 > blob.len) return error.Truncated;
             const pay = blob[@intCast(off)..];
