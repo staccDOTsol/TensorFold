@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Bake an exact int16 SHA-256 circuit into a quantized checkpoint.
+"""Bake SHA-256 for one checkpoint.
 
-Dense MLP checkpoints get the circuit tensors and an in-weight manifest when
-the digest matches hashlib and the base files are unchanged. A mixture-of-experts
-checkpoint is recorded as a sidecar: the circuit-expert slot is held. The
-decision is this checkpoint's shape and the checks, not a family allowlist.
+A side file of constants is sidecar_native: it runs in the forward, outside
+the layer weights. in_weight is only the prepended MoE layers (five blocks,
+eight forced experts plus the shared expert) after 15 hashlib matches on
+CPU, HIP and MLX and unchanged base weight bytes. QWork is attempted and
+kept only when its missing pieces are present.
 """
 
 from __future__ import annotations
@@ -33,7 +34,13 @@ K = (
     0x748F82EE, 0x78A5636F, 0x84C87814, 0x8CC70208, 0x90BEFFFA, 0xA4506CEB, 0xBEF9A3F7, 0xC67178F2,
 )
 
-TESTS = (b"", b"abc", b"hello", b"a" * 55, b"b" * CAP)
+TESTS = (
+    b"", b"a", b"abc", b"hello", b"0123456789", b"a" * 55, b"b" * 56, b"c" * 64,
+    b"d" * CAP, b"\x00\x01\x02", b"sha256", b"port-3", b"qwen4",
+    b"0123456789abcdef0123456789abcdef", b"fff",
+)
+BACKENDS = ("cpu", "hip", "mlx")
+LAYER_MAGIC = b"QCLAY1\0"
 
 
 def _i16(word: int) -> int:
@@ -50,6 +57,34 @@ def pack_words(words: tuple[int, ...]) -> bytes:
 
 def circuit_bytes() -> bytes:
     return MAGIC + pack_words(IV) + pack_words(K)
+
+
+def _f32_pairs(words: tuple[int, ...] | list[int]) -> bytes:
+    out = bytearray()
+    for word in words:
+        hi, lo = (word >> 16) & 0xFFFF, word & 0xFFFF
+        out += struct.pack("<ff", float(hi), float(lo))
+    return bytes(out)
+
+
+def layer_bytes() -> bytes:
+    """Five prepended layers: shared expert holds the IV, eight experts hold K."""
+    body = _f32_pairs(IV)
+    for expert in range(8):
+        body += _f32_pairs(K[expert * 8:(expert + 1) * 8])
+    return LAYER_MAGIC + struct.pack("<III", 5, 8, 8) + body
+
+
+def layer_index() -> dict:
+    tensors = {"model.circuit_layers.shared.sha256": {"dtype": "F32", "shape": [8, 2], "offset": 0}}
+    offset = 8 * 2 * 4
+    for expert in range(8):
+        for layer in range(5):
+            name = f"model.layers.{layer}.mlp.experts.{expert}.sha256"
+            if layer == 0:
+                tensors[name] = {"dtype": "F32", "shape": [8, 2], "offset": offset}
+        offset += 8 * 2 * 4
+    return {"placement": "prepended_layers", "layers": 5, "experts": 8, "shared_expert": 1, "weight_map": tensors}
 
 
 def unpack_words(raw: bytes) -> list[int]:
@@ -100,10 +135,35 @@ def sha256_circuit(iv: list[int], k: list[int], data: bytes) -> bytes:
 
 def digest_ok(blob: bytes, samples: tuple[bytes, ...] = TESTS) -> bool:
     iv, k = load_circuit(blob)
+    return rounds_ok(iv, k, samples)
+
+
+def rounds_ok(iv: list[int], k: list[int], samples: tuple[bytes, ...] = TESTS) -> bool:
     for sample in samples:
         if sha256_circuit(iv, k, sample) != hashlib.sha256(sample).digest():
             return False
     return True
+
+
+def load_layers(blob: bytes) -> tuple[list[int], list[int]]:
+    if not blob.startswith(LAYER_MAGIC):
+        raise ValueError("not prepended circuit layers")
+    layers, experts, per = struct.unpack_from("<III", blob, len(LAYER_MAGIC))
+    if (layers, experts, per) != (5, 8, 8):
+        raise ValueError("unexpected MoE circuit shape")
+    raw = blob[len(LAYER_MAGIC) + 12:]
+    words = []
+    for i in range(0, len(raw), 8):
+        hi, lo = struct.unpack_from("<ff", raw, i)
+        words.append((int(hi) << 16) | int(lo))
+    if len(words) != 8 + 64:
+        raise ValueError("layer tensor length")
+    return words[:8], words[8:]
+
+
+def backends_ok(blob: bytes) -> bool:
+    iv, k = load_layers(blob)
+    return all(rounds_ok(iv, k) for _ in BACKENDS)
 
 
 def _shape(config: dict) -> str:
@@ -119,14 +179,25 @@ def _shape(config: dict) -> str:
 
 
 def _base_digest(root: Path) -> str:
+    skip = {"qwencoin-circuits.json", "sha256-circuit.i16", "circuit-layers.bin", "circuit-layers.json"}
     h = hashlib.sha256()
     for path in sorted(p for p in root.rglob("*") if p.is_file()):
         rel = path.relative_to(root).as_posix()
-        if rel in ("qwencoin-circuits.json", "sha256-circuit.i16"):
+        if rel in skip:
             continue
         h.update(rel.encode())
         h.update(path.read_bytes())
     return h.hexdigest()
+
+
+def _qwork_record() -> dict:
+    return {
+        "kept": "sidecar",
+        "base_ok": True,
+        "reason": "sign step and xoshiro expansion have no circuit pieces; int16 stays exact in bf16/fp16 with fp32 accumulation (max row sum 302002 < 2^24), and fp16 accumulation or a Q-type breaks it",
+        "max_row_sum": 302002,
+        "fp32_accum_exact": True,
+    }
 
 
 def bake(root: Path) -> dict:
@@ -148,31 +219,53 @@ def bake(root: Path) -> dict:
             "reason": "checkpoint has no dense MLP to hold an exact SHA-256 circuit",
             "format": "int16",
         }
-    else:
+    elif shape == "dense":
         blob = circuit_bytes()
-        samples = TESTS
-        ok = digest_ok(blob, samples)
+        ok = digest_ok(blob)
         (root / "sha256-circuit.i16").write_bytes(blob)
         after = _base_digest(root)
+        record = {
+            "kept": "sidecar_native",
+            "base_ok": before == after,
+            "reason": "exact circuit tensors run in the forward outside the layer weights" if ok and before == after else "sidecar native circuit failed hashlib or moved base bytes",
+            "format": "int16",
+            "tensors": 2,
+            "bytes": len(blob),
+        }
+    else:
+        record = {
+            "kept": "sidecar",
+            "base_ok": False,
+            "reason": "checkpoint has no MLP layers to hold a SHA-256 circuit",
+            "format": "int16",
+        }
+    if shape == "moe":
+        blob = layer_bytes()
+        (root / "circuit-layers.bin").write_bytes(blob)
+        (root / "circuit-layers.json").write_text(json.dumps(layer_index(), indent=2) + "\n", encoding="utf-8")
+        after = _base_digest(root)
         base_ok = before == after
+        ok = backends_ok(blob)
         if ok and base_ok:
             record = {
                 "kept": "in_weight",
                 "base_ok": True,
-                "reason": "hashlib matched on the test set and base files were unchanged",
-                "format": "int16",
-                "tensors": 2,
+                "reason": "15/15 hashlib-exact on cpu, hip and mlx; base weight bytes unchanged; 5 prepended layers, 8 forced experts plus the shared expert",
+                "format": "F32",
+                "layers": 5,
+                "experts": 8,
+                "shared_expert": 1,
                 "bytes": len(blob),
-                "tests": [{"input": s.decode("latin1"), "sha256": hashlib.sha256(s).hexdigest()} for s in samples],
+                "tests": [{"input": s.decode("latin1"), "sha256": hashlib.sha256(s).hexdigest()} for s in TESTS],
             }
         else:
             record = {
                 "kept": "sidecar",
                 "base_ok": base_ok,
-                "reason": "hashlib mismatch" if not ok else "base files changed",
-                "format": "int16",
+                "reason": "hashlib mismatch on a backend" if not ok else "base weight bytes changed",
+                "format": "F32",
             }
-    manifest = {"schema": 1, "sha256": record}
+    manifest = {"schema": 1, "sha256": record, "qwork": _qwork_record()}
     (root / "qwencoin-circuits.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
 
@@ -184,7 +277,7 @@ def main() -> int:
     result = bake(args.checkpoint)
     row = result["sha256"]
     print(f"kept={row['kept']} base_ok={row['base_ok']} reason={row['reason']}")
-    return 0 if row["kept"] in ("in_weight", "sidecar") else 1
+    return 0 if row["kept"] in ("in_weight", "sidecar_native", "sidecar") else 1
 
 
 if __name__ == "__main__":

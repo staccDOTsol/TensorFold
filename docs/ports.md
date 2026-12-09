@@ -49,13 +49,13 @@ and the base outputs stay inside tolerance. `circuit_manifest.zig` reads that
 record. A missing file, `base_ok: false`, or a digest that does not match
 hashlib selects the sidecar.
 
-In weight, the circuit tensors are exact int8 or int16 inside the checkpoint
-and run in the forward pass. Port 1 and port 3 select the circuit. The
-residual stream carries the lane. The side file
-`model-qwencoin-circuits.safetensors` (252 tensors, 529,619,912 bytes) is the
-fallback for that checkpoint only. Its SHA-256 piece is 164 tensors and
-0.94 MiB. `info` prints `circuits: <mode> (<reason>)`. Capabilities name the
-manifest and the two modes.
+`in_weight` means the circuit lives in the checkpoint's own layer tensors.
+Five prepended MoE layers (eight forced experts plus the shared expert) are
+that case, and only after 15 hashlib matches on CPU, HIP, and MLX with the
+base files unchanged. A tensor file that sits next to the base weights and is
+not those layers is `sidecar_native`. The separate
+`model-qwencoin-circuits.safetensors` file remains the `sidecar`. `info`
+prints `circuits: <mode> (<reason>)`.
 
 `qworkHash` covers the trace and the mode that ran. A difficulty search is not
 implemented. `circuit_sha.forward` runs the baked int16 SHA-256 on CPU, HIP

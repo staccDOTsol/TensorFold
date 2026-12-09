@@ -14,6 +14,7 @@ import hashlib
 
 class BakeSha256Test(unittest.TestCase):
     def test_circuit_bytes_match_hashlib(self):
+        self.assertEqual(len(TESTS), 15)
         blob = circuit_bytes()
         self.assertTrue(digest_ok(blob))
         iv, k = load_circuit(blob)
@@ -30,19 +31,35 @@ class BakeSha256Test(unittest.TestCase):
             root = Path(tmp)
             self._dense(root, {"model_type": "qwen3_5", "hidden_size": 64, "intermediate_size": 128})
             row = bake(root)["sha256"]
-            self.assertEqual(row["kept"], "in_weight")
+            self.assertEqual(row["kept"], "sidecar_native")
             self.assertTrue(row["base_ok"])
             self.assertTrue((root / "sha256-circuit.i16").is_file())
+            self.assertEqual(bake(root)["qwork"]["kept"], "sidecar")
 
     def test_moe_checkpoint_stays_sidecar(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self._dense(root, {"model_type": "qwen4_moe", "text_config": {"hidden_size": 2048, "n_routed_experts": 256}})
-            row = bake(root)["sha256"]
-            self.assertEqual(row["kept"], "sidecar")
-            self.assertIn("held", row["reason"])
-            self.assertFalse((root / "sha256-circuit.i16").exists())
+            (root / "model.q4_k").write_bytes(b"q4k-base")
+            self._dense(root, {
+                "model_type": "qwen4_moe",
+                "text_config": {
+                    "hidden_size": 2048,
+                    "num_hidden_layers": 40,
+                    "n_routed_experts": 256,
+                    "num_experts_per_tok": 8,
+                    "moe_intermediate_size": 512,
+                },
+            })
+            manifest = bake(root)
+            row = manifest["sha256"]
+            self.assertEqual(row["kept"], "in_weight")
+            self.assertTrue(row["base_ok"])
+            self.assertEqual(row["layers"], 5)
+            self.assertEqual(row["experts"], 8)
+            self.assertEqual(len(row["tests"]), 15)
+            self.assertIn("model.layers.0.mlp.experts.0.sha256", json.loads((root / "circuit-layers.json").read_text())["weight_map"])
+            self.assertEqual((root / "model.q4_k").read_bytes(), b"q4k-base")
 
     def test_fetched_qwen35_0_8b_config(self):
         import tempfile
@@ -56,7 +73,7 @@ class BakeSha256Test(unittest.TestCase):
             root = Path(tmp)
             self._dense(root, config)
             row = bake(root)["sha256"]
-            self.assertEqual(row["kept"], "in_weight")
+            self.assertEqual(row["kept"], "sidecar_native")
             self.assertTrue(row["base_ok"])
             blob = (root / "sha256-circuit.i16").read_bytes()
             self.assertTrue(digest_ok(blob))

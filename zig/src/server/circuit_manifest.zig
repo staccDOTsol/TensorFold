@@ -5,7 +5,7 @@ const Sha256 = std.crypto.hash.sha2.Sha256;
 
 pub const file_name = "qwencoin-circuits.json";
 
-pub const Mode = enum { in_weight, sidecar };
+pub const Mode = enum { in_weight, sidecar_native, sidecar };
 
 pub const Decision = struct {
     mode: Mode,
@@ -19,6 +19,7 @@ pub const Decision = struct {
     pub fn name(self: Decision) []const u8 {
         return switch (self.mode) {
             .in_weight => "in_weight",
+            .sidecar_native => "sidecar_native",
             .sidecar => "sidecar",
         };
     }
@@ -48,6 +49,10 @@ pub fn decide(a: std.mem.Allocator, bytes: []const u8, family: []const u8) !Deci
     const row = body.object;
     const kept = if (row.get("kept")) |v| (if (v == .string) v.string else "") else "";
     const reason_text = if (row.get("reason")) |v| (if (v == .string) v.string else "") else "";
+    if (std.mem.eql(u8, kept, "sidecar_native")) {
+        const why = if (reason_text.len > 0) reason_text else "circuit tensors sit outside the layer weights";
+        return .{ .mode = .sidecar_native, .reason = try a.dupe(u8, why), .owned = true };
+    }
     if (!std.mem.eql(u8, kept, "in_weight")) {
         const why = if (reason_text.len > 0) reason_text else "manifest kept the sidecar";
         return .{ .mode = .sidecar, .reason = try a.dupe(u8, why), .owned = true };
@@ -106,4 +111,7 @@ test "base regression, a bad digest, and a missing file stay on the sidecar" {
     try std.testing.expectEqual(Mode.sidecar, bad.mode);
     try std.testing.expectEqualStrings("hashlib mismatch on the recorded test set", bad.reason);
     try std.testing.expect(hashlibMatches("abc", abc_hex));
+    const native = try decide(a, "{\"sha256\":{\"kept\":\"sidecar_native\",\"reason\":\"outside the layer weights\"}}", "qwen4_moe");
+    defer native.deinit(a);
+    try std.testing.expectEqual(Mode.sidecar_native, native.mode);
 }

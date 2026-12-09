@@ -109,6 +109,7 @@ pub const Router = struct {
         hasher.update(self.trace_body.items);
         hasher.update(switch (self.mode) {
             .in_weight => "in_weight",
+            .sidecar_native => "sidecar_native",
             .sidecar => "sidecar",
         });
         return hasher.finalResult();

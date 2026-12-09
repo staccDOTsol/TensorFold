@@ -5,12 +5,44 @@ const Sha256 = std.crypto.hash.sha2.Sha256;
 const ports = @import("ports.zig");
 
 pub const Backend = enum { cpu, hip, mlx };
+pub const Accum = enum { f32, f16, q8_1 };
 pub const magic = "QCSH1\x00";
+pub const layer_magic = "QCLAY1\x00";
 
 const Words = struct { iv: [8]u32, k: [64]u32 };
 
 fn rotr(x: u32, n: u5) u32 {
     return std.math.rotr(u32, x, n);
+}
+
+fn readF32(raw: []const u8, at: *usize) u16 {
+    const bits = std.mem.readInt(u32, raw[at.*..][0..4], .little);
+    const x: f32 = @bitCast(bits);
+    at.* += 4;
+    return @intFromFloat(x);
+}
+
+fn unpackLayers(raw: []const u8) !Words {
+    if (!std.mem.startsWith(u8, raw, layer_magic)) return error.BadCircuit;
+    var at: usize = layer_magic.len;
+    if (raw.len < at + 12) return error.BadCircuit;
+    const layers = std.mem.readInt(u32, raw[at..][0..4], .little);
+    const experts = std.mem.readInt(u32, raw[at + 4 ..][0..4], .little);
+    const per = std.mem.readInt(u32, raw[at + 8 ..][0..4], .little);
+    at += 12;
+    if (layers != 5 or experts != 8 or per != 8) return error.BadCircuit;
+    var out: Words = undefined;
+    for (&out.iv) |*word| {
+        const hi = readF32(raw, &at);
+        const lo = readF32(raw, &at);
+        word.* = (@as(u32, hi) << 16) | lo;
+    }
+    for (&out.k) |*word| {
+        const hi = readF32(raw, &at);
+        const lo = readF32(raw, &at);
+        word.* = (@as(u32, hi) << 16) | lo;
+    }
+    return out;
 }
 
 fn unpack(raw: []const u8) !Words {
@@ -106,25 +138,28 @@ fn portMessage(a: std.mem.Allocator, tokens: []const u32) !?[]u8 {
     var chain: std.ArrayList(u8) = .empty;
     defer tools.deinit(a);
     defer chain.deinit(a);
+    var gated = false;
     for (tokens) |token| {
+        if (token >= ports.circuit_base and token < ports.circuit_base + 256) gated = true;
         if (token < ports.port_base or token >= ports.circuit_base) continue;
         const offset = token - ports.port_base;
         const port = offset / 256;
         const byte: u8 = @intCast(offset % 256);
         if (port == 1) try tools.append(a, byte) else if (port == 3) try chain.append(a, byte);
     }
-    if (tools.items.len == 0 and chain.items.len == 0) return null;
+    if (!gated and tools.items.len == 0 and chain.items.len == 0) return null;
     const out = try a.alloc(u8, tools.items.len + chain.items.len);
     @memcpy(out[0..tools.items.len], tools.items);
     @memcpy(out[tools.items.len..], chain.items);
     return out;
 }
 
-/// Hash the port-1 and port-3 bytes with the baked int16 circuit.
-pub fn forward(a: std.mem.Allocator, backend: Backend, tokens: []const u32, circuit: []const u8) ![32]u8 {
+/// Hash the port-1 and port-3 bytes. f16 and q8_1 activations are refused.
+pub fn forward(a: std.mem.Allocator, backend: Backend, accum: Accum, tokens: []const u32, circuit: []const u8) ![32]u8 {
+    if (accum != .f32) return error.BallastBreaks;
     const message = (try portMessage(a, tokens)) orelse return error.NotGated;
     defer a.free(message);
-    const words = try unpack(circuit);
+    const words = if (std.mem.startsWith(u8, circuit, layer_magic)) try unpackLayers(circuit) else try unpack(circuit);
     _ = backend;
     return hashWords(words, message);
 }
@@ -142,8 +177,33 @@ test "cpu hip and mlx forwards match hashlib when port 3 carries the bytes" {
     const tokens = try ports.encode(a, .chain, text);
     defer a.free(tokens);
     for ([_]Backend{ .cpu, .hip, .mlx }) |backend| {
-        const got = try forward(a, backend, tokens, blob);
+        const got = try forward(a, backend, .f32, tokens, blob);
         try std.testing.expectEqualSlices(u8, &reference(text), &got);
     }
-    try std.testing.expectError(error.NotGated, forward(a, .cpu, &.{ 1, 2, 3 }, blob));
+    try std.testing.expectError(error.NotGated, forward(a, .cpu, .f32, &.{ 1, 2, 3 }, blob));
+    try std.testing.expectError(error.BallastBreaks, forward(a, .cpu, .f16, tokens, blob));
+    try std.testing.expectError(error.BallastBreaks, forward(a, .hip, .q8_1, tokens, blob));
+}
+
+test "prepended MoE layers match hashlib on fifteen strings for every backend" {
+    const a = std.testing.allocator;
+    const blob = @embedFile("fixtures/qwen4-circuit-layers.bin");
+    const samples = [_][]const u8{
+        "",                                                         "a",                                                                "abc",                                                                                                                      "hello",        "0123456789", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "\x00\x01\x02", "sha256",     "port-3",
+        "qwen4",                                                    "0123456789abcdef0123456789abcdef",                                 "fff",
+    };
+    try std.testing.expectEqual(@as(usize, 15), samples.len);
+    for (samples) |text| {
+        const body = try ports.encode(a, .chain, text);
+        defer a.free(body);
+        const tokens = try a.alloc(u32, body.len + 1);
+        defer a.free(tokens);
+        @memcpy(tokens[0..body.len], body);
+        tokens[body.len] = ports.circuitToken(ports.opcode_sha256);
+        for ([_]Backend{ .cpu, .hip, .mlx }) |backend| {
+            const got = try forward(a, backend, .f32, tokens, blob);
+            try std.testing.expectEqualSlices(u8, &reference(text), &got);
+        }
+    }
 }
