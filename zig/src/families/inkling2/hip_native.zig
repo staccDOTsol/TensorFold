@@ -6,6 +6,12 @@ const loop = @import("loop.zig");
 
 /// config.json's name for Inkling 2 Mini, as the CUDA and Metal families read it.
 pub const model_type = "inkling2_loop";
+/// NVFP4 safetensors (the Strix heretic checkpoint) and the quantized GGUF packs.
+pub const formats: []const []const u8 = &.{ "modelopt-nvfp4", "gguf-q4_k_m", "gguf-q6_k", "gguf-q5_k", "gguf-iq4_nl" };
+/// Positions a stream holds when neither --context nor the checkpoint names a window.
+pub const default_context: i64 = 1_048_576;
+/// The engine cuts prompts itself.
+pub const prefill_step: u32 = 0;
 
 /// The largest --prompt-cache-gib budget taken, as on Metal (native/inkling2.zig).
 const most_cache_gib: f64 = 1024 * 1024;

@@ -154,12 +154,12 @@ test "Qwen27 GGUF: every allocation failure releases the document index, names a
 test "Qwen27 GGUF: unknown GGML type includes the original tensor identity and numeric type" {
     var b = core.gguf_test_fixture.Fixture.init(1, 0);
     b.tensor("blk.0.ffn_gate.weight", &.{ 256, 256 }, .q4_k, 0);
-    b.set(u32, b.len - 12, 16);
+    b.set(u32, b.len - 12, 99);
     b.finish(32, 0);
     var p: adapter.Problem = .{};
     try t.expectError(error.UnsupportedQwenGguf, adapter.Adapter.open(a, b.slice(), &p));
     try t.expect(std.mem.indexOf(u8, p.message(), "blk.0.ffn_gate.weight") != null);
-    try t.expect(std.mem.indexOf(u8, p.message(), "type 16") != null);
+    try t.expect(std.mem.indexOf(u8, p.message(), "type 99") != null);
 }
 test "Qwen27 GGUF: transposed source rows and a full-attention gate of the wrong width refuse by tensor name" {
     const bytes = try f.image(a, .q4_k, "qwen35");

@@ -76,10 +76,13 @@ from `-Dhipcc`, `PATH`, or `HIP_PATH`/`ROCM_PATH`'s `bin`, and runs a `.bat` thr
 
 ```bat
 zig build native-hip -Dhip=true -Dhip-arch=gfx1151 ^
-  -Dhipcc=C:\therock\gfx1151-10.1.0\bin\hipcc.exe
+  -Dhipcc="C:\Program Files\AMD\ROCm\7.2\bin\hipcc.exe"
 ```
 
-TheRock's Windows `gfx1151` dist and a HIP SDK's `hipcc.exe` both build the kernels. The server loads the runtime from
+HIP SDK 7.2 at `C:\Program Files\AMD\ROCm\7.2` is the path a Ryzen AI MAX+ 395 (Radeon 8060S, gfx1151, 20 CUs)
+was built with. With BIOS VGM at 96 GB, `hipInfo` reports `totalGlobalMem` 107.87 GB and free 107.72 GB, while
+Windows sees 31.6 GB. The weight budget is 107.87 GB, not the leftover 31.6 GB. TheRock's Windows `gfx1151` dist
+also builds the kernels. Windows HIP is best-effort. GGUF companion: [scripts/windows/build-llama-cpp-hip.bat](../scripts/windows/build-llama-cpp-hip.bat). The server loads the runtime from
 `amdhip64.dll` (the driver's copy in System32), then from a HIP SDK's `amdhip64_7.dll` and `amdhip64_6.dll` on `PATH`;
 `TENSORFOLD_HIP` names one library outright, on every platform. Admission takes its budget from the driver, and the
 optional libraries are found by their Windows names (`rocblas.dll`, `MIOpen.dll`, `cublas64_13.dll`).
