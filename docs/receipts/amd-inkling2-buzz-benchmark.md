@@ -379,3 +379,30 @@ Concurrent long stream: HTTP 200, 67535 input tokens, 0 cached tokens, first vis
 This used synthetic traffic and a direct loopback long lane, not Buzz Desktop or a multi-request decode-batching feature. No live provider or router was changed.
 
 <!-- mixed-stream-addendum:end -->
+
+<!-- queue-budget-v2:start -->
+## Queue budget on the two short workers (v2)
+
+The short pair was tested without a concurrent long request. Two synthetic waves per cell, 96 output tokens maximum, with unchanged GPU workers. P95 is for completed requests only. A longer queue changes admission, not simultaneous generation. A separate TCP test confirmed a client disconnected while waiting was not forwarded. This is a candidate, not a live Buzz deployment.
+
+| Queue max (s) | Simultaneous requests offered | Completed | HTTP 503 | First visible text p95 (s) | Median aggregate generated tok/s |
+|---:|---:|---:|---:|---:|---:|
+| 1.5 | 2 | 4/4 | 0 | 1.77 | 64.53 |
+| 1.5 | 3 | 4/6 | 2 | 1.81 | 64.07 |
+| 1.5 | 4 | 4/8 | 4 | 1.79 | 64.33 |
+| 1.5 | 6 | 4/12 | 8 | 1.80 | 64.12 |
+| 1.5 | 8 | 4/16 | 12 | 1.78 | 64.53 |
+| 3.0 | 2 | 4/4 | 0 | 1.83 | 63.82 |
+| 3.0 | 3 | 6/6 | 0 | 4.04 | 60.18 |
+| 3.0 | 4 | 8/8 | 0 | 4.78 | 64.05 |
+| 3.0 | 6 | 8/12 | 4 | 4.79 | 64.31 |
+| 3.0 | 8 | 8/16 | 8 | 4.77 | 64.44 |
+| 5.0 | 2 | 4/4 | 0 | 1.79 | 64.34 |
+| 5.0 | 3 | 6/6 | 0 | 4.11 | 59.67 |
+| 5.0 | 4 | 8/8 | 0 | 4.84 | 63.47 |
+| 5.0 | 6 | 8/12 | 4 | 4.86 | 63.76 |
+| 5.0 | 8 | 8/16 | 8 | 4.78 | 64.29 |
+
+For these bursts, 3 seconds is the useful knee: four offered requests went from four completions out of eight attempts at 1.5 seconds to eight out of eight, without a material goodput change. Five seconds did not improve completion count at any tested level. This does not measure the 3-second budget while a long prefill shares the GPU.
+
+<!-- queue-budget-v2:end -->
