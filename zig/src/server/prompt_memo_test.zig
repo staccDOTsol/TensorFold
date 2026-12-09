@@ -355,8 +355,7 @@ test "prompt memo: concurrent requests keep it within its bounds" {
 
 const named_default = @embedFile("fixtures/control_tokens/chatml.jinja");
 
-// The clock read sits in a branch that never renders: the memo refuses on the `strftime_now` name alone, and the
-// full path and the memo path then render the same text even when a second ticks over between them.
+// The clock read never renders, so both paths agree across a second boundary; the memo still refuses on the name.
 test "prompt memo: a clock-reading tool_use template beside a static default is never kept" {
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
