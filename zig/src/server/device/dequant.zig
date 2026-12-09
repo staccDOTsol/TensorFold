@@ -1,5 +1,4 @@
-//! Quantized weights expanded on the fly. gfx1151 has no FP8 or MXFP4 tensor cores, so these
-//! values are what a HIP kernel multiplies after the decode. Full-precision checkpoints are not a path here.
+//! On-the-fly decode of quantized weights. gfx1151 has no FP8 or MXFP4 cores, and full precision is not a path.
 const std = @import("std");
 
 pub const Kind = enum { fp8_e4m3, mxfp4, gguf_q8_0, gguf_q4_k, gguf_iq4_nl, lecore_vq };

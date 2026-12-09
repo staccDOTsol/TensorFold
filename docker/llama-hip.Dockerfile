@@ -1,0 +1,20 @@
+# llama.cpp GGML_HIP for gfx1151. Quantized GGUF only; the image does not fetch weights.
+ARG ROCM_IMAGE=rocm/dev-ubuntu-24.04:7.2.4
+FROM ${ROCM_IMAGE}
+ARG LLAMA_TAG=b13095
+ARG AMDGPU_TARGETS=gfx1151
+ENV AMDGPU_TARGETS=${AMDGPU_TARGETS}
+RUN apt-get update && apt-get install -y --no-install-recommends git cmake ninja-build ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/llama.cpp
+RUN git clone --depth 1 --branch ${LLAMA_TAG} https://github.com/ggml-org/llama.cpp .
+RUN cmake -S . -B build-hip -G Ninja \
+        -DGGML_HIP=ON \
+        -DAMDGPU_TARGETS=${AMDGPU_TARGETS} \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DGGML_NATIVE=OFF \
+        -DLLAMA_CURL=OFF \
+    && cmake --build build-hip --parallel
+ENV PATH=/opt/llama.cpp/build-hip/bin:${PATH}
+ENTRYPOINT ["llama-cli"]
+CMD ["--version"]

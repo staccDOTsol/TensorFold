@@ -1,0 +1,229 @@
+{
+  "owner": "staccs",
+  "generated_at": "2026-12-09T06:52:11Z",
+  "core_layers": [
+    "quantized",
+    "tensorfold",
+    "deploy"
+  ],
+  "model_count": 93,
+  "gap_count": 51,
+  "models": {
+    "staccs/Apertus-70B-Instruct-2509-lecore-hrr": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Cyber-Frost-35B-Qwencoin": [
+      "deploy"
+    ],
+    "staccs/DeepSeek-V3.1-Qwencoin": [
+      "deploy"
+    ],
+    "staccs/Ergo-Qwencoin": [
+      "deploy"
+    ],
+    "staccs/Ergo-Uncensored-Qwencoin": [
+      "deploy"
+    ],
+    "staccs/Ergo-bf16-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Ergo-dspark-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Ergo-mxfp8-Qwencoin": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/GLM-5.3-Flash-Qwencoin": [
+      "deploy"
+    ],
+    "staccs/Leanify-1-Kernel": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Llama-3.3-70B-Instruct-lecore-hrr": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Llama-3_3-Nemotron-Super-49B-v1_5-lecore-hrr": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Lumine2-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/MiniCPM5-15B-A2.5B-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/PaddleOCR-VL-1.8-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/QwQ-32B-lecore-hrr": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Qwen2.5-0.5B-lecore-infmem": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Qwen2.5-72B-Instruct-lecore-hrr": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Qwen3-32B-lecore-hrr": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Qwen3-4B-Instruct-2507-Leanify": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Qwen3-Coder-30B-A3B-Instruct-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Qwen3.5-0.8B-lecore-assimilated": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Qwen3.5-0.8B-qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Qwen3.5-2B-qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Qwen3.5-397B-A17B-FP8-Qwencoin": [
+      "deploy"
+    ],
+    "staccs/Qwen3.5-4B-qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Qwen3.6-35B-A3B-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Qwen3.8-27B-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Qwen4-35B-A3B-ATX-10GB-3.1bpw-GGUF-Qwencoin": [
+      "tensorfold"
+    ],
+    "staccs/Qwen4-35B-A3B-ATX-12GB-3.5bpw-GGUF-Qwencoin": [
+      "tensorfold"
+    ],
+    "staccs/Qwen4-35B-A3B-Dflash2-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Qwen4-35B-A3B-FP8-Qwencoin": [
+      "deploy"
+    ],
+    "staccs/Qwen4-35B-A3B-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Qwen4-35B-A3B-Uncensored-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/Unlimited-SVG-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/cadence-9b-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/caveling-2-mini-Qwencoin": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/cellgemma-e4b-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/ds4-winhip": [
+      "deploy"
+    ],
+    "staccs/flint-v1.1-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/flung-8b-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/gpt-oss-120b-Qwencoin": [
+      "deploy"
+    ],
+    "staccs/granite-docling-v2-2b-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/holo-llm-hrr-attention": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/lecore-303m-rerun": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/lecore-bge-assimilated": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/lecore-deepseek-v4-flash-hrr": [
+      "deploy"
+    ],
+    "staccs/lecore-hrr-gpt2": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/lecore-qwen35-9b-assimilated": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/prelude-base-Qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ]
+  }
+}
