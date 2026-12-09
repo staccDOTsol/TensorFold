@@ -190,9 +190,48 @@ pub fn fingerprint(m: Machine) [16]u8 {
     return std.fmt.bytesToHex(std.mem.asBytes(&x), .lower);
 }
 
+/// "gfx1151:xnack-" as "gfx1151"; a name with no feature suffix is itself.
+pub fn gfxStem(name: []const u8) []const u8 {
+    const end = std.mem.indexOfScalar(u8, name, ':') orelse name.len;
+    return name[0..end];
+}
+
+/// RDNA 3.5 APUs (gfx1150 through gfx1153). gfx1151 is the 8060S. The pool is the driver's window.
+pub fn unifiedGfx(name: []const u8) bool {
+    const stem = gfxStem(name);
+    return std.mem.eql(u8, stem, "gfx1150") or std.mem.eql(u8, stem, "gfx1151") or
+        std.mem.eql(u8, stem, "gfx1152") or std.mem.eql(u8, stem, "gfx1153");
+}
+
+/// A card the AMD table knows by its product name, when kfd did not say (Windows DXGI).
+pub const AmdKnown = struct { gfx: []const u8 };
+
+/// "AMD Radeon 8060S Graphics" is gfx1151; null for a card the table does not know.
+pub fn knownAmd(name: []const u8) ?AmdKnown {
+    if (hasWord(name, "8060S")) return .{ .gfx = "gfx1151" };
+    return null;
+}
+
+/// Fill an AMD card's gfx and unified-memory flag from its name or its gfx target.
+pub fn withAmd(g: Gpu) Gpu {
+    if (g.vendor != .amd) return g;
+    var out = g;
+    if (out.gfx.len == 0) if (knownAmd(out.name)) |k| {
+        out.gfx = k.gfx;
+        if (out.source == .os) out.source = .table;
+    };
+    if (!unifiedGfx(out.gfx)) return out;
+    out.unified = true; // a window or a BIOS carve-out, not installed RAM
+    if (std.mem.eql(u8, gfxStem(out.gfx), "gfx1151") and std.mem.startsWith(u8, out.name, "AMD GPU (")) {
+        out.name = "AMD Radeon 8060S";
+    }
+    return out;
+}
+
 /// The named platform a machine is, for its one-line summary: "NVIDIA GB10 (DGX Spark class)", "Apple M3 Ultra".
 pub fn platform(m: Machine) ?[]const u8 {
     for (m.gpus) |g| if (g.vendor == .nvidia and g.sm == 121 and hasWord(g.name, "GB10")) return "NVIDIA GB10 (DGX Spark class)";
+    for (m.gpus) |g| if (std.mem.eql(u8, gfxStem(g.gfx), "gfx1151")) return "AMD Radeon 8060S (Strix Halo)";
     if (appleChip(m.cpu) != null) return m.cpu;
     return null;
 }

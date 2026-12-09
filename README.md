@@ -9,8 +9,8 @@
 
 # TensorFold
 
-TensorFold serves language models from a Zig binary on Apple Silicon and NVIDIA GPUs.
-The engine reads checkpoints, tokenizes requests and runs Metal or CUDA kernels directly.
+TensorFold serves language models from a Zig binary on Apple Silicon, AMD GPUs and NVIDIA GPUs.
+The engine reads checkpoints, tokenizes requests and runs Metal, HIP or CUDA kernels directly.
 Serving needs no Python or MLX installation.
 
 Building with a coding agent? Have it load the [contributor skill](docs/recipes/SKILL.md) and follow [CONTRIBUTING.md](CONTRIBUTING.md#contributing-with-agents).
@@ -46,6 +46,17 @@ curl -fLO "https://github.com/ashhart/TensorFold/releases/download/v$V/tensorfol
 sha256sum -c "tensorfold-$V-$PLATFORM.tar.gz.sha256"
 tar -xzf "tensorfold-$V-$PLATFORM.tar.gz"
 "$PWD/tensorfold-$V-$PLATFORM/bin/tensorfold-native" start --check'
+```
+
+### Linux with an AMD GPU (ROCm)
+
+There is no ROCm release archive. Build the HIP server for the GPU, then ask it what it can see.
+On a Ryzen AI MAX+ 395 (Radeon 8060S, gfx1151) with BIOS VGM at 96 GB, the weight budget is hipInfo's
+107.87 GB pool. Windows may show only the leftover RAM. Quantized checkpoints only. The steps are in [docs/rocm.md](docs/rocm.md).
+
+```sh
+zig build native-hip -Dhip=true -Dhip-arch=gfx1151 -Doptimize=ReleaseFast
+./zig-out/native-hip/bin/tensorfold-native device
 ```
 
 ### Windows with an NVIDIA GPU
@@ -94,6 +105,8 @@ download models, and start and stop local servers through Model Context Protocol
 - [Living Weights (experimental)](docs/living-weights.md): teach a running model new facts in its own weights.
 - [Control vectors](docs/control-vectors.md): steer Qwen3.8-27B on Metal with `--glp FILE` and `--glp-alpha ALPHA`, the vector file's format and how one is brought.
 - [Installation runbook](RUNBOOK.md): macOS and CUDA installation, paired Metal serving and troubleshooting.
+- [ROCm](docs/rocm.md): Linux gfx1151 build, the 8060S memory pool, Windows HIP SDK 7.2, quantized decode.
+- [Backend interface](docs/backend.md): the registry MLX, MPS, ROCm and CPU plug into.
 - [Windows](docs/WINDOWS.md), [TensorFold Web](docs/web.md) and [the Mac app](app/README.md).
 - [API](docs/api.md), [Cortheon mode](docs/cortheon.md) and [known issues](docs/known-issues.md).
 - [Claude Code](docs/claude-code.md): point it at a local server, name its model, and keep its prompt prefix cacheable.
