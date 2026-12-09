@@ -1,4 +1,4 @@
-"""PyTorch MPS backend. GGUF K-quants are dequantized once to resident fp16. FP8 and BF16 are refused."""
+"""PyTorch MPS backend. GGUF blocks stay packed on the GPU and expand per matmul (or once, resident="fp16"). FP8 and BF16 are refused."""
 
 from pathlib import Path
 
@@ -75,7 +75,7 @@ class MpsBackend:
         }
 
     def load(self, model, *, device=None, context=DEFAULT_CONTEXT, budget=None,
-             allow_oversubscribe=False):
+             allow_oversubscribe=False, resident="auto"):
         """Open the GGUF. CPU stays on NumPy; MPS requires an MPS device and stores float16."""
         device = device or ("cpu" if self.name == "cpu" else "mps")
         if device == "mps" and not mps_available():
@@ -85,7 +85,11 @@ class MpsBackend:
         report = self.inspect(model, context=context, budget=budget, device=device)
         if report["full_bytes"] > report["fit"].budget and not allow_oversubscribe:
             raise MemoryFitError("; ".join(report["fit"].messages))
-        loaded = _Loaded(report, device)
+        if resident == "auto":
+            # Packed blocks re-expand every matmul; a float16 copy decodes ~25x faster when it fits beside the KV.
+            fp16 = report["elems"] * 2 + report["kv_bytes"]
+            resident = "fp16" if device == "mps" and fp16 <= report["fit"].budget * 0.6 else "packed"
+        loaded = _Loaded(report, device, resident)
         try:
             loaded.materialize()
         except Exception:
@@ -118,14 +122,15 @@ class MpsBackend:
 class _Loaded:
     """GGUF session. `weights.get` is the dequant cache; `reads` counts disk dequants."""
 
-    def __init__(self, report, device):
+    def __init__(self, report, device, resident="packed"):
         self.report = report
         self.shape = report["shape"]
         self.strategy = report["strategy"]
         self.device = device
         self.path = Path(report["model"])
         self._handle = open(self.path, "rb")
-        self.weights = WeightStore(report["gguf"], self._handle, device)
+        self.resident = resident
+        self.weights = WeightStore(report["gguf"], self._handle, device, resident)
         self.tokenizer = GGUFTokenizer(report["gguf"].metadata)
 
     @property

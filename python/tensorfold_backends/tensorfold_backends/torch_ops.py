@@ -92,8 +92,7 @@ class TorchKV:
 def greedy_mps(weights, shape, token_ids, max_tokens):
     """Greedy ids. `weights` are already resident tensors; this does not copy them per token."""
     torch = _torch()
-    embed = weights["token_embd.weight"]
-    cache = TorchKV(torch, shape, embed.device, embed.dtype)
+    cache = TorchKV(torch, shape, torch.device("mps"), torch.float16)
     ids = [int(token) for token in token_ids]
     logits = _step_mps(torch, weights, shape, ids, cache)
     for _ in range(max_tokens):
@@ -146,10 +145,13 @@ def _gqa(torch, q, k, v):
 
 
 def _step_mps(torch, weights, shape, token_ids, cache):
-    embed = weights["token_embd.weight"]
-    tokens = torch.tensor(list(token_ids), device=embed.device, dtype=torch.long)
-    x = embed[tokens]
-    positions = torch.arange(cache.pos, cache.pos + tokens.shape[0], device=embed.device)
+    device = cache.device
+    tokens = torch.tensor(list(token_ids), device=device, dtype=torch.long)
+    if hasattr(weights, "rows"):
+        x = weights.rows("token_embd.weight", tokens)
+    else:
+        x = weights["token_embd.weight"][tokens]
+    positions = torch.arange(cache.pos, cache.pos + tokens.shape[0], device=device)
     for layer in range(shape.layers):
         prefix = f"blk.{layer}."
         normed = _rms(torch, x, weights[prefix + "attn_norm.weight"], shape.eps)
@@ -174,4 +176,4 @@ def _step_mps(torch, weights, shape, token_ids, cache):
     cache.pos += int(tokens.shape[0])
     x = _rms(torch, x, weights["output_norm.weight"], shape.eps)
     head = "token_embd.weight" if shape.tied else "output.weight"
-    return x.float() @ weights[head].float().T
+    return (x @ weights[head].T).float()
