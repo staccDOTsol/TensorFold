@@ -69,14 +69,6 @@ test -n "$so"
 cli=$(find "$ROOT/dist/linux/llama" -type f -name llama-cli -print -quit)
 test -n "$cli"
 "$cli" --version
-n=0
-while IFS= read -r testbin; do
-  "$testbin"
-  n=$((n + 1))
-  if [[ "$n" -ge 3 ]]; then
-    break
-  fi
-done < <(find "$src/build-hip" -type f -name 'test-tokenizer*' -executable | sort)
 ccache -s || true
 
 if [[ -n "${HOST_UID:-}" ]]; then

@@ -73,7 +73,7 @@ Windows downloads the official HIP SDK 7.2 installer
 (`AMD-Software-PRO-Edition-26.Q3-Win11-For-HIP.exe`) and runs it with `-install` (no reboot). llama.cpp is
 configured with `GPU_TARGETS` (it ignores `AMDGPU_TARGETS`), Ninja, and ROCm `clang` / `clang++`. The
 `Program Files` path is replaced with its 8.3 name or a `C:\rocm72` junction so clang does not split it,
-and the build fails unless `ggml-hip.dll` exists. The Zig HIP build passes `<rocm>/amdgcn/bitcode`. The SDK
+and the build fails unless `ggml-hip.dll` exists. The Zig HIP device compile passes `<rocm>/amdgcn/bitcode`. The hosted image's MSVC 14.52 rejects ROCm's Clang 21 for that device compile, so a hosted miss is recorded and the self-hosted gfx1151 job remains the device build. The SDK
 tree is cached with `actions/cache` on key `hip-sdk-7.2-<os>`, and the installer is cached on
 `hip-sdk-installer-7.2-26.Q3`. ccache (Linux) and sccache 0.21.0 (Windows) plus `actions/setup-python`
 pip caching cover the repeat builds. llama.cpp tag `b13095` is built with `GGML_HIP=ON`. Artifacts are
