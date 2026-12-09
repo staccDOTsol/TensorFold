@@ -71,7 +71,7 @@ pub fn derive(a: Allocator, m: Machine, o: Offer) !Support {
 fn backend(a: Allocator, m: Machine, o: Offer, name: []const u8) !Support {
     if (eql(name, "metal")) return metal(a, m, o);
     if (eql(name, "cuda")) return cuda(a, m, o);
-    if (eql(name, "hip")) return vendor(a, m, o, .amd, "hip", "an AMD GPU");
+    if (eql(name, "hip")) return hipBackend(a, m, o);
     if (eql(name, "xpu")) return vendor(a, m, o, .intel, "xpu", "an Intel GPU");
     return .{ .certain = false, .reason = try std.fmt.allocPrint(a, "this build's {s} backend is one `tensorfold device` does not judge yet", .{name}) };
 }
@@ -167,7 +167,51 @@ fn smRefusal(a: Allocator, g: Gpu, sms: []const u32, known: bool) ![]const u8 {
     return std.fmt.allocPrint(a, "{s} is sm_{d}: {s} kernels for {s}, not for it", .{ name, g.sm, if (known) "this build has" else "the release has", list.written() });
 }
 
-/// A GPU backend that runs on any GPU of one vendor (HIP on AMD, XPU on Intel).
+/// HIP on an AMD GPU. A gfx115x APU's small dedicated number is a BIOS carve-out, not the weight budget.
+fn hipBackend(a: Allocator, m: Machine, o: Offer) !Support {
+    for (m.gpus, 0..) |g, i| {
+        if (g.vendor != .amd) continue;
+        var notes: std.ArrayList([]const u8) = .empty;
+        if (g.gfx.len > 0) try notes.append(a, try std.fmt.allocPrint(a, "gfx target {s}", .{machine.gfxStem(g.gfx)}));
+        if (g.unified and g.memory > 0 and g.memory <= 8 << 30) {
+            try notes.append(a, "the dedicated figure is a BIOS carve-out, not hipInfo totalGlobalMem");
+            try notes.append(a, "an 8060S reported 78.19 GB of 128 GB installed, above a 4 GB carve-out");
+            return .{
+                .backend = "hip",
+                .gpu = i,
+                .formats = try formats(a, o.families, &.{}),
+                .notes = notes.items,
+                .budget_known = false,
+                .budget_rule = "unknown until the driver reports totalGlobalMem; the BIOS carve-out is not the pool",
+            };
+        }
+        const memory = if (g.unified and g.memory > 0) g.memory else if (g.unified) m.ram else g.memory;
+        const reserve: u64 = if (g.unified) @max(@as(u64, 4) << 30, memory / 10) else o.margin;
+        if (g.unified and g.memory > 0) try notes.append(a, "the reported GPU window is the budget, not installed RAM");
+        if (g.unified and g.memory == 0) {
+            try notes.append(a, "no GPU window was listed; installed RAM is only a ceiling");
+        }
+        return .{
+            .backend = "hip",
+            .gpu = i,
+            .formats = try formats(a, o.families, &.{}),
+            .notes = notes.items,
+            .budget = if (g.unified and g.memory == 0) 0 else memory -| reserve,
+            .budget_known = memory > 0 and !(g.unified and g.memory == 0),
+            .budget_rule = if (g.unified and g.memory > 0)
+                "the reported GPU window less the shared reserve (a tenth, at least 4 GiB)"
+            else if (g.unified)
+                "unknown: no GPU window was listed, and installed RAM is not hipInfo's pool"
+            else if (g.memory > 0)
+                "device memory less a 2 GiB reserve"
+            else
+                "unknown: the OS lists no device memory for it",
+        };
+    }
+    return .{ .certain = false, .reason = try missing(a, m, "this build's engines are hip's and need an AMD GPU, and none is listed") };
+}
+
+/// A GPU backend that runs on any GPU of one vendor (XPU on Intel).
 fn vendor(a: Allocator, m: Machine, o: Offer, v: machine.Vendor, name: []const u8, needs: []const u8) !Support {
     for (m.gpus, 0..) |g, i| {
         if (g.vendor != v) continue;

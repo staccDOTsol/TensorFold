@@ -1,0 +1,18 @@
+# Source build of the HIP server for one gfx target. The release Dockerfile is the CUDA archive.
+# Not published and not run in CI. Pass a ROCm image that can compile the arch (6.4+ or 7.x for gfx1151).
+ARG ROCM_IMAGE=rocm/dev-ubuntu-24.04:6.4.3
+FROM ${ROCM_IMAGE}
+ARG HIP_ARCH=gfx1151
+ARG ZIG_VERSION=0.17.0
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" \
+        | tar -xJ -C /opt \
+    && ln -s /opt/zig-x86_64-linux-${ZIG_VERSION}/zig /usr/local/bin/zig
+WORKDIR /src
+COPY . .
+RUN zig build native-hip -Dhip=true -Dhip-arch=${HIP_ARCH} -Doptimize=ReleaseFast
+ENV PATH=/src/zig-out/native-hip/bin:$PATH
+EXPOSE 8080
+ENTRYPOINT ["tensorfold-native"]
+CMD ["device"]

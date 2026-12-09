@@ -125,8 +125,13 @@ test "HIP environment: reserve and limit refusals name the actual text and accep
 /// The pool from the card's count, /proc/meminfo's text and the device's dedicated VRAM (sysfs), without I/O.
 pub fn plan(integrated: bool, card: MemInfo, text: ?[]const u8, vram: ?u64, env: Env) PlanError!Plan {
     const source = sourceOf(integrated, card, vram);
-    const c = if (source == .host) counts(true, card, text) catch return error.HostMemoryUnavailable else card;
+    var c = if (source == .host) counts(true, card, text) catch return error.HostMemoryUnavailable else card;
     const shared = source == .host;
+    // hipInfo totalGlobalMem can sit below installed RAM (8060S: 78.19 GB visible, 128 GB installed, 4 GB carve-out).
+    if (shared and card.total > 0 and c.total > card.total) {
+        c.available = @min(card.available, c.available);
+        c.total = card.total;
+    }
     const reserve = reserveBytes(env.reserve, c.total, shared) catch return error.BadReserve;
     const limit = limitBytes(env.limit) catch return error.BadLimit;
     const pool: Pool = .{
@@ -258,6 +263,13 @@ test "a carve-out needs the card's total to be the dedicated VRAM: not past it, 
     const big = "MemTotal: 127926272 kB\nMemAvailable: 115343360 kB\n";
     const shared = plan(true, .{ .total = 60 * g, .available = 59 * g }, big, g / 2, .{ .reserve = "1" });
     try std.testing.expectError(error.BadReserve, shared); // shared memory keeps its floor of 2
+    // 8060S shape: 4 GiB BIOS carve-out, driver pool below installed RAM. The pool is the driver's, not MemTotal.
+    const installed = "MemTotal: 134217728 kB\nMemAvailable: 117440512 kB\n"; // 128 GiB, 112 GiB available
+    const halo = try plan(true, .{ .total = 80 * g, .available = 76 * g }, installed, 4 * g, .{});
+    try std.testing.expectEqual(Source.host, halo.source);
+    try std.testing.expect(halo.pool.unified);
+    try std.testing.expectEqual(@as(u64, 80 * g), halo.pool.total);
+    try std.testing.expectEqual(@as(u64, 76 * g), halo.pool.free);
 }
 
 test "HIP memory settings: the platform parses unset, valid and malformed text" {

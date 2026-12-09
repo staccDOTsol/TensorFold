@@ -157,11 +157,22 @@ test "device support: no GPU, an Intel Mac, an AMD APU and an engine-less build 
     try t.expect(std.mem.indexOf(u8, intel.reason, "Apple silicon (M1 or later)") != null);
     try t.expect((try support.refusal(a, intel, "nemotron_h")) != null);
     const amd = try support.derive(a, try parse.linux(a, "x86_64", fx.strix_halo), release);
-    try t.expect(std.mem.indexOf(u8, amd.reason, "AMD GPU (gfx1151): a HIP build (-Dhip=true) runs on it") != null);
+    try t.expect(std.mem.indexOf(u8, amd.reason, "AMD Radeon 8060S: a HIP build (-Dhip=true) runs on it") != null);
     const hip: support.Offer = .{ .version = "test", .backends = &.{"hip"}, .families = &cuda_families };
-    const on_hip = try support.derive(a, try parse.linux(a, "x86_64", fx.strix_halo), hip);
+    const halo = try parse.linux(a, "x86_64", fx.strix_halo);
+    const on_hip = try support.derive(a, halo, hip);
     try t.expectEqualStrings("hip", on_hip.backend.?);
-    try t.expectEqual(@as(u64, 94) << 30, on_hip.budget);
+    try t.expect(halo.gpus[0].unified);
+    const window = halo.gpus[0].memory;
+    try t.expectEqual(window - window / 10, on_hip.budget); // 96 GiB window: a tenth is above the 4 GiB floor
+    try t.expect(std.mem.indexOf(u8, on_hip.budget_rule, "reported GPU window") != null);
+    var carved = halo;
+    var gpus = [_]machine.Gpu{halo.gpus[0]};
+    gpus[0].memory = 4 << 30; // the measured 8060S BIOS carve-out, not hipInfo's pool
+    carved.gpus = &gpus;
+    const carve = try support.derive(a, carved, hip);
+    try t.expect(!carve.budget_known);
+    try t.expect(std.mem.indexOf(u8, carve.budget_rule, "totalGlobalMem") != null);
     const wsl = try support.derive(a, try parse.linux(a, "x86_64", fx.wsl), release);
     try t.expect(std.mem.indexOf(u8, wsl.reason, "WSL 2") != null and !wsl.certain);
     const empty = try support.derive(a, bare, .{ .version = "test", .backends = &.{} });

@@ -2,6 +2,7 @@
 test {
     _ = @import("parse_test.zig");
     _ = @import("support_test.zig");
+    _ = @import("dequant.zig");
     _ = @import("profile_test.zig");
     _ = @import("report_test.zig");
     _ = @import("read.zig");
