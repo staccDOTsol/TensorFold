@@ -82,6 +82,7 @@ pub const Config = config.Config;
 pub const Problem = config.Problem;
 test {
     _ = @import("moe_quant.zig");
+    _ = @import("circuit_prefix.zig");
     _ = @import("metal_tfq6_plan.zig");
     _ = limits_sources;
     _ = metal_tfq6_block_controls;

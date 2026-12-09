@@ -382,7 +382,7 @@ __device__ __forceinline__ void tfq6_moe_gu_impl(
 
     using StageSm = typename Tfq6Cond<A8, Tfq6MoeA8Sm, Tfq6MoeA16GuSm>::type;
     __shared__ StageSm sm;
-    __shared__ alignas(16) float y_up[TFQ6_MOE_BM4][128];
+    alignas(16) __shared__ float y_up[TFQ6_MOE_BM4][128];
     __shared__ Tfq6ExpertMeta s_em;
     __shared__ uint32_t s_src[TFQ6_MOE_BM4], s_dst[TFQ6_MOE_BM4];
 

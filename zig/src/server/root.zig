@@ -18,6 +18,7 @@ pub const Server = server.Server;
 pub const Config = server.Config;
 
 test {
+    _ = @import("hf_gguf.zig");
     _ = @import("cache_flush.zig");
     _ = @import("qwen4_release_assets_test.zig");
     _ = @import("qwen4_release_assets.zig");
@@ -25,6 +26,12 @@ test {
     _ = @import("keyless_destructive_test.zig");
     _ = @import("workspace_test.zig");
     _ = @import("drafter_test.zig");
+    _ = @import("kv_mode.zig");
+    _ = @import("fleet_drafter.zig");
+    _ = @import("ports.zig");
+    _ = @import("circuit_manifest.zig");
+    _ = @import("circuit_sha.zig");
+    _ = @import("circuit_prefix.zig");
     _ = @import("fitq_drafter_test.zig");
     _ = @import("media_job.zig");
     _ = @import("media_job_routes.zig");

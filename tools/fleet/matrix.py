@@ -30,9 +30,9 @@ def render(rows: list[dict]) -> str:
         "`not targeted: full precision`. When several repos are the same base, abliterated",
         "and obliterated quants rank first.",
         "",
-        "ROCm fit uses the Windows HIP pool on the owner's Strix Halo: 78 GiB addressable",
-        "out of 128 GiB physical, with the 4 GiB carve-out already outside that 78 GiB,",
-        "then the HIP reserve (a 32nd of the pool, at least 1 GiB). Linux on the same",
+        "ROCm fit uses the Windows HIP pool on the owner's Strix Halo: 107.87 GiB",
+        "addressable (107.72 GiB free) out of 128 GiB physical, as HIP reports it",
+        "on the 96 GiB UMA, then the HIP reserve (a 32nd of the pool, at least 1 GiB). Linux on the same",
         "board is GTT: a HIP total that matches the small dedicated VRAM is only the",
         "carve-out, and a larger total uses MemAvailable minus the unified reserve.",
         "The receipt-shaped Linux probe is 120 GiB GTT, 512 MiB carve-out, 110 GiB",
@@ -97,7 +97,7 @@ def _blockers(models: list[dict]) -> list[str]:
         listed = ", ".join(f"{name} ({count})" for name, count in sorted(by_family.items()))
         lines.append(f"- Full-precision families: {listed}.")
     too_big = [row for row in models if row.get("rocm") == "too big"]
-    lines.append(f"- Too big for the Windows 78 GiB HIP pool: {len(too_big)}.")
+    lines.append(f"- Too big for the Windows 107.87 GiB HIP pool: {len(too_big)}.")
     linux_ok = [row for row in too_big if row.get("rocm_linux") not in ("too big", None)]
     if linux_ok:
         names = ", ".join(row["repo"].split("/")[-1] for row in linux_ok[:12])
