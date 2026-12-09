@@ -2,9 +2,7 @@
 
 from pathlib import Path
 
-from . import dense
 from .errors import BackendUnavailable, MemoryFitError, UnsupportedDtype
-from .gguf_dequant import dequantize_tensor
 from .gguf_file import read_gguf
 from .kernels import mps_available
 from .memory import DEFAULT_CONTEXT, M3_PRO_BYTES, assess, kv_bytes, require_fit
@@ -24,6 +22,7 @@ class MpsBackend:
         path = _gguf_path(model)
         gguf = read_gguf(path)
         from .ggml_types import refuse_storage
+        from . import dense
         names = {info.name: info for info in gguf.tensors}
         shape = dense.shape_from_tensors(set(names), gguf.metadata)
         for info in gguf.tensors:
@@ -76,6 +75,7 @@ class MpsBackend:
             from .torch_ops import greedy_mps
             ids = greedy_mps(loaded.get, loaded.shape, token_ids, max_tokens)
         else:
+            from . import dense
             ids = dense.greedy(loaded.get, loaded.shape, token_ids, max_tokens)
         return {"token_ids": ids, "backend": self.name, "device": loaded.device, "strategy": loaded.strategy}
 
@@ -101,6 +101,7 @@ class _Loaded:
         info = self._gguf.tensor(name)
         raw = self._gguf.read_tensor(info, self._handle)
         import numpy as np
+        from .gguf_dequant import dequantize_tensor
         array = dequantize_tensor(info, raw).astype(np.float32, copy=False)
         self.reads += 1
         if self._cache is not None:

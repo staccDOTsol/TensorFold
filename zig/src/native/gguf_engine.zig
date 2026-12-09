@@ -54,11 +54,7 @@ fn submit(ctx: *anyopaque, id: api.Id, req: *const api.Request, sink: api.Sink) 
         sink.event(sink.ctx, id, &ev);
         return;
     }
-    var clock = std.time.Timer.start() catch {
-        const ev = api.Event{ .finished = .{ .reason = .failed, .message = "GGUF qwen3_5: no clock" } };
-        sink.event(sink.ctx, id, &ev);
-        return;
-    };
+    const started = std.Io.Clock.awake.now(s.io);
     for (req.prompt) |tok| qwen35.forward(model, tok) catch {
         const ev = api.Event{ .finished = .{ .reason = .failed, .message = "GGUF qwen3_5: prompt token is outside the model" } };
         sink.event(sink.ctx, id, &ev);
@@ -77,7 +73,8 @@ fn submit(ctx: *anyopaque, id: api.Id, req: *const api.Request, sink: api.Sink) 
         if (stop) break;
         qwen35.forward(model, next) catch break;
     }
-    const secs = @as(f64, @floatFromInt(clock.read())) / 1e9;
+    const elapsed = started.durationTo(std.Io.Clock.awake.now(s.io)).toNanoseconds();
+    const secs = @as(f64, @floatFromInt(elapsed)) / 1e9;
     const rate = if (secs > 0) @as(f64, @floatFromInt(req.prompt.len + n)) / secs else 0;
     const message = std.fmt.allocPrint(s.gpa, "GGUF qwen3_5: {d:.2} tok/s over {d} tokens", .{ rate, req.prompt.len + n }) catch s.startup;
     const done = api.Event{ .finished = .{ .reason = if (stop) .stop else .length, .message = message } };
