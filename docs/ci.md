@@ -62,3 +62,54 @@ Security properties of `.github/workflows/pr-ci-labeled.yml`:
 3. **SHA pinning (Settings -> Actions -> General):** every workflow in `.github/workflows/` pins all third-party
    actions by full 40-character commit SHA (enforced by `tools/test_ci_workflow_conditions.py`), so requiring
    full-length commit SHA pinning can be enabled cleanly once this change lands on `main`.
+
+## 5. gfx1151 HIP, images, releases, and the fleet index
+
+Hosted runners have no AMD GPU. `HIP gfx1151` (`.github/workflows/build-hip.yml`) compiles on
+`ubuntu-latest` and `windows-latest` for `GPU_TARGETS=gfx1151` and runs CPU unit tests
+(`python -m unittest tools.backend.test_registry` and `zig build test-device`). Linux compiles inside
+`rocm/dev-ubuntu-24.04:7.2.4`, and falls back to the ROCm 7.2.4 apt repository if that pull fails.
+Windows downloads the official HIP SDK 7.2 installer
+(`AMD-Software-PRO-Edition-26.Q3-Win11-For-HIP.exe`) and runs it with `-install` (no reboot). llama.cpp is
+configured with `GPU_TARGETS` (it ignores `AMDGPU_TARGETS`), Ninja, and ROCm `clang` / `clang++`. The
+`Program Files` path is replaced with its 8.3 name or a `C:\rocm72` junction so clang does not split it,
+and the build fails unless `ggml-hip.dll` exists. The Zig HIP device compile passes `<rocm>/amdgcn/bitcode`. The hosted image's MSVC 14.52 declares the HIP math comparisons as host and device, and ROCm's Clang 21 declares them as device-only, so that runner records the miss and does not fail the job. `ggml-hip.dll` is still required by the Strix script and by the self-hosted gfx1151 job. The SDK
+tree is cached with `actions/cache` on key `hip-sdk-7.2-<os>`, and the installer is cached on
+`hip-sdk-installer-7.2-26.Q3`. ccache (Linux) and sccache 0.21.0 (Windows) plus `actions/setup-python`
+pip caching cover the repeat builds. llama.cpp tag `b13095` is built with `GGML_HIP=ON`. Artifacts are
+`hip-linux` (`libggml-hip.so` and the binaries) and `hip-windows` (`ggml-hip.dll` and the binaries).
+
+The device job is separate and skipped unless the repository variable `HAS_GFX1151_RUNNER` is the
+string `true`. It runs on `[self-hosted, windows, gfx1151]`. Pull requests run it only when the head
+repository is this repository, so a fork cannot schedule that runner.
+
+`ROCm images` (`.github/workflows/docker.yml`) builds `docker/rocm-runtime.Dockerfile` and
+`docker/llama-hip.Dockerfile` with buildx and the GitHub Actions cache. Pull requests build only.
+Pushes to `main` and tags `v*` also push, using `GITHUB_TOKEN` (`packages: write`):
+
+- `ghcr.io/staccdotsol/tensorfold-rocm`
+- `ghcr.io/staccdotsol/llama-cpp-hip`
+
+`Release` (`.github/workflows/release.yml`) runs on a push to `main`. It waits for the HIP and image
+workflows on that commit, then creates GitHub Release `v0.1.<run_number>` with the Windows and Linux
+binaries and `image-digests.txt`. The Hugging Face job publishes only the entries in
+`publish/manifest.yaml` (initially empty) under the `staccs` namespace. Allowed files are GGUF, lecore
+VQ artifacts, and model cards. safetensors, bf16, fp16, and fp32 names are rejected before any upload.
+
+`Fleet index` (`.github/workflows/fleet-index.yml`) runs on pull requests, pushes to `main`, a nightly
+schedule, and `workflow_dispatch`. It reads `https://huggingface.co/api/collections?owner=staccs` and
+each collection, about one request per second, and scores quantized, tensorfold (the formats in
+`tools/backend/registry.py`), and deploy (a quantized GGUF or MLX file plus a model card) as core
+layers. The strict job exits 1 when any model is missing a core layer. The baseline job is
+non-blocking and exits 1 only for gaps that are not already in `docs/fleet/fleet_baseline.json`.
+Reports are uploaded as markdown and CSV and written to the job summary.
+
+### Secrets and variables
+
+| Name | Kind | Used by | Required |
+| --- | --- | --- | --- |
+| `GITHUB_TOKEN` | automatic token | GHCR push (`packages: write`) and GitHub Releases (`contents: write`) | always present; do not copy it into a file |
+| `HF_TOKEN` | secret | `tools/hf_publish.py` and, off pull requests, the fleet index | no; an unset token prints `HF_TOKEN is unset; skipping Hugging Face publish.` and the publish job succeeds. The fleet index runs without it |
+| `HAS_GFX1151_RUNNER` | repository variable | `gpu-gfx1151` in `build-hip.yml` | no; set to `true` only when a runner with the labels `self-hosted`, `windows`, and `gfx1151` is attached |
+
+No workflow writes a token into the repository. `HF_TOKEN` is not passed on `pull_request`.
