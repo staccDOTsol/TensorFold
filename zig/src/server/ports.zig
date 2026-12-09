@@ -41,6 +41,8 @@ pub const Router = struct {
     ports: [port_count]std.ArrayList(u8),
     traces: std.ArrayList(Trace),
     trace_body: std.ArrayList(u8),
+    /// Set from the checkpoint manifest. The hash covers it.
+    mode: @import("circuit_manifest.zig").Mode = .sidecar,
 
     pub fn init(a: std.mem.Allocator) Router {
         var router: Router = .{
@@ -105,6 +107,10 @@ pub const Router = struct {
             hasher.update(std.mem.asBytes(&trace.output_len));
         }
         hasher.update(self.trace_body.items);
+        hasher.update(switch (self.mode) {
+            .in_weight => "in_weight",
+            .sidecar => "sidecar",
+        });
         return hasher.finalResult();
     }
 };

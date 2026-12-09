@@ -72,6 +72,7 @@ pub fn capabilitiesFor(w: *std.Io.Writer, e: Engines, steers: bool) !void {
         try w.writeAll(", \"kernel_sms\": ");
         try std.json.Stringify.value(sms, .{}, w);
     }
+    try w.writeAll(", \"circuits\": {\"source\": \"qwencoin-circuits.json\", \"modes\": [\"in_weight\", \"sidecar\"]}");
     try w.writeAll(", \"token_stream_versions\": ");
     try std.json.Stringify.value(@import("token_stream.zig").versions, .{}, w);
     try w.writeAll(", \"tfq3_row_signs\": ");

@@ -40,19 +40,22 @@ search.
 Peer traffic is port 2. Chain traffic is port 3. The streams do not share
 bytes unless a circuit copies them.
 
-## Side file, not a layer
+## In weight, or the side file, per checkpoint
 
-The Qwencoin circuits that exist today are a side file,
-`model-qwencoin-circuits.safetensors` (252 tensors, 529,619,912 bytes). A
-Python bridge runs that file when the baked chat template makes a tool call.
-Port 1 is the tool byte stream those calls use. The SHA-256 circuit in the
-file is 164 tensors and 0.94 MiB: 15/15 match `hashlib` through
-`ergo/runtime.py`, about 24 ms each, with a 120-byte input cap. QWork/1 is 72
-int16 matrices and 504 MiB, sliced from `qwork.bin` (a Qwen3.5-0.8B MLP). The
-aichat tables are 16 tensors and 123.5 KB.
+The route is the checkpoint file `qwencoin-circuits.json`. TensorFold does not
+infer it from the family name. The bake writes `kept` (`in_weight` or
+`sidecar`), `reason`, and `base_ok` after the circuit matches its reference
+and the base outputs stay inside tolerance. `circuit_manifest.zig` reads that
+record. A missing file, `base_ok: false`, or a digest that does not match
+hashlib selects the sidecar.
 
-`Router` in this tree hashes its own trace. It does not load that side file,
-and it does not call into a model layer. The metadata label
-`inkling_sha256_sparse` names the SHA-256 sparse format. It is not an Inkling
-checkpoint. The Ed25519 sizing that follows the same side-file design is
-`docs/circuits/ed25519.md`.
+In weight, the circuit tensors are exact int8 or int16 inside the checkpoint
+and run in the forward pass. Port 1 and port 3 select the circuit. The
+residual stream carries the lane. The side file
+`model-qwencoin-circuits.safetensors` (252 tensors, 529,619,912 bytes) is the
+fallback for that checkpoint only. Its SHA-256 piece is 164 tensors and
+0.94 MiB. `info` prints `circuits: <mode> (<reason>)`. Capabilities name the
+manifest and the two modes.
+
+`qworkHash` covers the trace and the mode that ran. A difficulty search is not
+implemented. Sizing for Ed25519 in both modes is `docs/circuits/ed25519.md`.
