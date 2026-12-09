@@ -7,6 +7,7 @@ const loop_cfg = @import("loop4hc_config.zig");
 const loop_w = @import("loop4hc_weights.zig");
 const metal_loop = @import("metal_loop4hc.zig");
 const state_layout_mod = @import("state_layout.zig");
+const circuit_prefix = @import("../../server/circuit_prefix.zig");
 pub fn Engine(comptime G: type) type {
     const B = G.Storage;
     const Placed = @import("device_weights.zig").Placed(B);
@@ -51,6 +52,8 @@ pub fn Engine(comptime G: type) type {
         tap_count: usize = 0,
         absorb_rows: usize = 0, // a drafter's longest pass over kept rows (0: a window); the ring holds it and a window
         expert_identity: ?[32]u8 = null,
+        circuit_layers: ?[]const u8 = null,
+        circuit_digest: ?[32]u8 = null,
         failed: std.atomic.Value(bool) = .init(false),
         pub fn open(a: std.mem.Allocator, io: std.Io, dir: []const u8, b: *B, o: admission.Options, p: *cfg.Problem, loader: anytype) !*Self {
             // A supplied backend may not transfer pending work into a new engine's cold teardown path.
@@ -319,6 +322,21 @@ pub fn Engine(comptime G: type) type {
         }
         pub fn forwardRowsMode(e: *Self, items: []const Segment, selection: @import("arena.zig").HeadRows, apply_bridges: bool, after: anytype, p: *cfg.Problem) !void {
             if (!e.healthy()) return error.Qwen4EngineFailed;
+            if (e.circuit_layers) |blob| {
+                var n: usize = 0;
+                for (items) |item| n += item.tokens.len;
+                const ids = try e.a.alloc(u32, n);
+                defer e.a.free(ids);
+                var at: usize = 0;
+                for (items) |item| {
+                    @memcpy(ids[at..][0..item.tokens.len], item.tokens);
+                    at += item.tokens.len;
+                }
+                if (try circuit_prefix.pull(e.a, ids, blob)) |dig| {
+                    e.circuit_digest = dig;
+                    if (circuit_prefix.onlyPorts(ids)) return;
+                }
+            }
             var batch: Batch = .{ .items = items };
             const count = try batch.count();
             if (count > e.plan.rows) return error.Qwen4BatchRows;
