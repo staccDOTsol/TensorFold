@@ -4,6 +4,8 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
 
 ## Unreleased
 
+- **Qwencoin fleet**: classify the collection (family, weight format, on-disk size) and select a quantized backend, with BF16 repos marked out of scope and abliterated quants ranked first.
+
 - **Flash Next CUDA**: enabled `snap_fork` so prompts parting mid-message learn and resume at `part - 1` with bit-exact replies (#7220).
 
 - **Qwen4 Metal MTP shared-round policy**: keep shared decode rounds plain on Metal at every explicit `--mtp-drafts` depth via `mtpLoneOnly` until a shared-round cost table lands, leaving CUDA explicit depths unchanged (#7218, @joshuaswarren).
