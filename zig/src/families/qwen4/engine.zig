@@ -7,7 +7,7 @@ const loop_cfg = @import("loop4hc_config.zig");
 const loop_w = @import("loop4hc_weights.zig");
 const metal_loop = @import("metal_loop4hc.zig");
 const state_layout_mod = @import("state_layout.zig");
-const circuit_prefix = @import("../../server/circuit_prefix.zig");
+const circuit_prefix = @import("circuit_prefix.zig");
 pub fn Engine(comptime G: type) type {
     const B = G.Storage;
     const Placed = @import("device_weights.zig").Placed(B);

@@ -60,7 +60,7 @@ pub fn runStart(a: Allocator, io: std.Io, out: *std.Io.Writer, env: ?*const std.
         return 1;
     };
     {
-        const circuit = try @import("../server/circuit_manifest.zig").load(a, io, dir);
+        const circuit = try @import("circuit_manifest.zig").load(a, io, dir);
         defer circuit.deinit(a);
         try out.print("circuits: {s} ({s})\n", .{ circuit.name(), circuit.reason });
     }
