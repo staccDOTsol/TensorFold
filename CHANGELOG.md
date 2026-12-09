@@ -4,6 +4,8 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
 
 ## Unreleased
 
+- **Fleet KV budgets, drafters, ports and an Ed25519 side-file estimate**: `--kv` records an exact, fp8, q8, q4, window, spill, infmem or hrr budget and leaves the served cache on the checkpoint format. infmem and hrr stay experimental. Fleet repo ids can name a cached same-family sidecar or a bundled MTP head. Four reserved token ports route bytes. The Ed25519 note sizes a side file (500–650 tensors, 10–15 MB) from the measured 252-tensor Qwencoin shard, and `inkling_sha256_sparse` is not detected as Inkling.
+
 - **Flash Next CUDA**: enabled `snap_fork` so prompts parting mid-message learn and resume at `part - 1` with bit-exact replies (#7220).
 
 - **Qwen4 Metal MTP shared-round policy**: keep shared decode rounds plain on Metal at every explicit `--mtp-drafts` depth via `mtpLoneOnly` until a shared-round cost table lands, leaving CUDA explicit depths unchanged (#7218, @joshuaswarren).
