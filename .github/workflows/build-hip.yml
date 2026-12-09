@@ -105,6 +105,9 @@ jobs:
               env CCACHE_DIR="${RUNNER_TEMP}/ccache" HOST_UID="$(id -u)" HOST_GID="$(id -g)" \
               bash tools/ci/build_hip_linux.sh
           fi
+      - name: Return container-built files to the runner user
+        if: always() && runner.os == 'Linux'
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
       - name: Build Windows HIP
         id: build-windows
         if: runner.os == 'Windows'
