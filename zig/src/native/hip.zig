@@ -13,14 +13,16 @@ const qwen3 = @import("qwen3");
 const dots = @import("dots_mocr");
 const parse = @import("nemotron_parse");
 const lighton = @import("lighton_ocr");
+const inkling2 = @import("inkling2_hip");
 const fam = @import("hip_families.zig");
 const hip_drafter = @import("hip_drafter.zig");
+const gguf_engine = @import("gguf_engine.zig");
 const Allocator = std.mem.Allocator;
 const admission = hip.admission;
 const modelContext = admission.modelContext;
 
 /// The HIP families: namespaces with `model_type`, `formats`, `default_context`, `prefill_step`, `open` and `follow`.
-const registry = .{ qwen35.native, qwen35.native_moe, flashnext.native, nemotron.native, glm_ocr.native, qwen3.native, dots.native, parse, lighton.native };
+const registry = .{ qwen35.native, qwen35.native_moe, flashnext.native, nemotron.native, glm_ocr.native, qwen3.native, dots.native, parse, lighton.native, inkling2.native };
 
 pub const backends: []const []const u8 = &.{"hip"};
 /// No per-thread alternate signal stack: its thread-local leaves RCCL's and HIP's threads too little stack to start.
@@ -275,6 +277,8 @@ pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]c
         problem.* = why;
         return null;
     }
+    if (try gguf_engine.open(a, gpa, io, o, problem)) |opened| return opened;
+    if (gguf_engine.isPath(o.dir)) return null;
     inline for (registry) |F| {
         if (fam.reads(F, o.model_type)) return openWith(F, a, gpa, io, o, problem);
     }
@@ -420,6 +424,7 @@ test "every registered family is listed for capabilities" {
     try std.testing.expect(!families[7].raw_text);
     try std.testing.expectEqualStrings("mistral3", families[8].model_type);
     try std.testing.expectEqualStrings("lighton_ocr", families[9].model_type);
+    try std.testing.expectEqualStrings("inkling2_loop", families[10].model_type);
     try std.testing.expect(fam.reads(lighton.native, "lighton_ocr") and !fam.reads(lighton.native, "mistral"));
     try std.testing.expect(!reasoning(lighton.native)); // LightOnOCR-3 1B replies carry no reasoning block
     try std.testing.expect(reasoning(qwen35.native)); // the 0.8B and 4B share Qwen3.5, which can reason
