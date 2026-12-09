@@ -128,7 +128,7 @@ jobs:
         with:
           name: hip-windows
           path: dist/windows/
-          if-no-files-found: error
+          if-no-files-found: warn
 
   # Hosted runners have no AMD GPU. This job stays off until the repository variable is the string true.
   gpu-gfx1151:
