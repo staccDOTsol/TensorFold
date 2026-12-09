@@ -406,3 +406,21 @@ The short pair was tested without a concurrent long request. Two synthetic waves
 For these bursts, 3 seconds is the useful knee: four offered requests went from four completions out of eight attempts at 1.5 seconds to eight out of eight, without a material goodput change. Five seconds did not improve completion count at any tested level. This does not measure the 3-second budget while a long prefill shares the GPU.
 
 <!-- queue-budget-v2:end -->
+
+<!-- mixed-three-second:start -->
+## Three-second queue during cold long prefill
+
+Same two short workers, a separate cold long stream on the same GPU, synthetic streaming prompts, no live router change. Compare with the previous 1.5-second mixed run as separate samples, not identical concurrent GPU conditions.
+
+| Offered short streams | Completed | HTTP 503 | First visible text p95 (s) | Aggregate short tok/s | Long still in flight at burst end |
+|---:|---:|---:|---:|---:|---|
+| 2 | 2/2 | 0 | 3.35 | 33.14 | True |
+| 3 | 2/3 | 1 | 3.65 | 30.38 | True |
+| 4 | 2/4 | 2 | 3.59 | 31.21 | True |
+| 4 | 2/4 | 2 | 4.01 | 29.06 | True |
+| 6 | 2/6 | 4 | 4.10 | 28.22 | True |
+| 8 | 2/8 | 6 | 3.99 | 27.81 | True |
+
+Long input: 67535, cached 0, visible first text 64.64 s, decode 32.20 tok/s, exact recall True.
+
+<!-- mixed-three-second:end -->
