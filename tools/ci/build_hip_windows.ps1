@@ -22,16 +22,7 @@ sccache --start-server
 $env:CMAKE_C_COMPILER_LAUNCHER = "sccache"
 $env:CMAKE_CXX_COMPILER_LAUNCHER = "sccache"
 
-$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-$vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-if (-not $vs) { throw "Visual Studio C++ tools not found" }
-$vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
-cmd /c "call `"$vcvars`" && set" | ForEach-Object {
-    if ($_ -match "^([^=]+)=(.*)$") {
-        Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2]
-    }
-}
-
+# Device compiles must not see MSVC's cmath: it overloads the HIP math builtins.
 $hipcc = Get-ChildItem -Path "C:\Program Files\AMD" -Filter hipcc.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $hipcc) { throw "hipcc.exe not found. Install HIP SDK 7.2 first." }
 $installed = Split-Path $hipcc.DirectoryName -Parent
@@ -58,6 +49,18 @@ Write-Host "HIP_PATH=$hip arch=$Arch bitcode=$bitcode"
 New-Item -ItemType Directory -Force -Path "$Root\dist\windows\tensorfold" | Out-Null
 zig build native-hip -Dhip=true "-Dhip-arch=$Arch" "-Dhipcc=$hip\bin\hipcc.exe" "-Dhip-device-lib=$bitcode" -Doptimize=ReleaseFast
 Copy-Item -Recurse -Force "$Root\zig-out\native-hip\bin\*" "$Root\dist\windows\tensorfold\"
+
+# The host link of llama.cpp needs the Windows SDK. Import it only after the device objects exist.
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+$vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (-not $vs) { throw "Visual Studio C++ tools not found" }
+$vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+cmd /c "call `"$vcvars`" && set" | ForEach-Object {
+    if ($_ -match "^([^=]+)=(.*)$") {
+        Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2]
+    }
+}
+$env:PATH = "$hip\bin;$env:PATH"
 
 $src = Join-Path $env:RUNNER_TEMP "llama.cpp"
 if (Test-Path $src) { Remove-Item -Recurse -Force $src }

@@ -13,7 +13,7 @@ _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-from classify import classify
-from selection import rank_variants, select, select_base
+from .classify import classify
+from .selection import rank_variants, select, select_base
 
 __all__ = ["classify", "rank_variants", "select", "select_base"]
