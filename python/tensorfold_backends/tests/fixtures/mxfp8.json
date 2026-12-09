@@ -1,0 +1,4 @@
+{
+  "model_type": "qwen3",
+  "quantization": {"bits": 8, "group_size": 32, "mode": "mxfp8"}
+}
