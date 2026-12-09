@@ -318,7 +318,7 @@ This does not benchmark QWork, Leanify enforcement, 594B Inkling 2 Small, or Met
 <!-- long-context-addendum:start -->
 ## Long-context prefill chunk sweep
 
-Largest verified synthetic exact-recall input: **168,793 prompt tokens**. Configured ceiling for that run was **262,144** including output; a configured limit is not a verified input length. The selected prefill chunk was **8,192** on the matched ~13.5K-token workload.
+Largest verified synthetic exact-recall input: **247,560 prompt tokens**. Configured ceiling for that run was **262,144** including output; a configured limit is not a verified input length. The selected prefill chunk was **8,192** on the matched ~13.5K-token workload.
 
 One isolated TensorFold Vulkan worker on the same Radeon 8060S and same Huihui abliterated input as above, with two idle short replicas retained. Configured device reserve: 12,288 MiB. One request at a time, no draft. Greedy, seed 42, top-p 1, 192 output tokens max, thinking budget 48. Each synthetic prompt uses a new early marker; cached token usage is explicitly reported. This measures exact recall on a controlled filler prompt, not broad long-context quality, and changes prefill batching, not multi-request decode batching.
 
@@ -336,6 +336,7 @@ One isolated TensorFold Vulkan worker on the same Radeon 8060S and same Huihui a
 | context-sweep-reserve-8192 | one-reservation-per-turn | 8192 | 60000 | 67554 | 60 | 0 | 1355.04 | 32.60 | 51.97 | exact marker recovered (HTTP 200) |
 | context-sweep-reserve-8192 | one-reservation-per-turn | 8192 | 115000 | 129427 | 60 | 0 | 1040.07 | 24.60 | 127.32 | exact marker recovered (HTTP 200) |
 | context-sweep-reserve-8192 | one-reservation-per-turn | 8192 | 150000 | 168793 | 60 | 0 | 880.31 | 21.20 | 195.19 | exact marker recovered (HTTP 200) |
+| context-sweep-reserve-8192 | one-reservation-per-turn | 8192 | 220000 | 247560 | 60 | 0 | 686.74 | 16.70 | 365.00 | exact marker recovered (HTTP 200) |
 | context-sweep-selected-8192 | original-growth | 8192 | 60000 | 67554 | 60 | 0 | 1361.05 | 3.10 | 69.05 | exact marker recovered (HTTP 200) |
 | context-sweep-selected-8192 | original-growth | 8192 | 115000 | 129427 | 60 | 0 | 1041.35 | 2.00 | 154.64 | exact marker recovered (HTTP 200) |
 
