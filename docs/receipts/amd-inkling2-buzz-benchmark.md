@@ -341,3 +341,41 @@ One isolated TensorFold Vulkan worker on the same Radeon 8060S and same Huihui a
 | context-sweep-selected-8192 | original-growth | 8192 | 115000 | 129427 | 60 | 0 | 1041.35 | 2.00 | 154.64 | exact marker recovered (HTTP 200) |
 
 <!-- long-context-addendum:end -->
+
+<!-- mixed-stream-addendum:start -->
+## Short streaming bursts with a long request in flight
+
+Isolated loopback prototypes with the same verified AMD workers and synthetic short requests. Two waves per idle level, one per measured mixed level. The queue is bounded to 1.5 seconds; it does not add model slots. Short requests use 96 max output tokens, greedy sampling, and equivalent prompts with differing early benchmark markers to reduce cross-run prefix reuse. TTFT is first visible SSE content, not headers or reasoning. Percentiles exclude failed requests; compare them alongside completion counts. Throughput is the median of wave-level generated tokens divided by wall time (not sum of individual decode rates). Small samples are not a production SLO.
+
+| Topology | Offered simultaneously | Completed | HTTP 503 | Visible TTFT p50 (s) | Visible TTFT p95 (s) | Aggregate generated tok/s |
+|---|---:|---:|---:|---:|---:|---:|
+| immediate-2 | 1 | 2/2 | 0 | 1.05 | 1.09 | 53.11 |
+| immediate-2 | 2 | 4/4 | 0 | 1.70 | 1.71 | 66.97 |
+| immediate-2 | 3 | 4/6 | 2 | 1.71 | 1.71 | 66.02 |
+| immediate-2 | 4 | 4/8 | 4 | 1.76 | 1.77 | 64.89 |
+| immediate-2 | 6 | 4/12 | 8 | 1.70 | 1.70 | 66.88 |
+| immediate-2 | 8 | 4/16 | 12 | 1.71 | 1.71 | 66.56 |
+| queued-1 | 1 | 2/2 | 0 | 1.02 | 1.02 | 55.49 |
+| queued-1 | 2 | 2/4 | 2 | 1.03 | 1.04 | 55.19 |
+| queued-1 | 3 | 2/6 | 4 | 1.02 | 1.02 | 55.51 |
+| queued-1 | 4 | 2/8 | 6 | 1.03 | 1.03 | 54.79 |
+| queued-1 | 6 | 2/12 | 10 | 1.05 | 1.06 | 53.76 |
+| queued-1 | 8 | 3/16 | 13 | 1.04 | 2.76 | 54.88 |
+| queued-2 | 1 | 2/2 | 0 | 1.02 | 1.03 | 55.03 |
+| queued-2 | 2 | 4/4 | 0 | 1.72 | 1.74 | 66.07 |
+| queued-2 | 3 | 4/6 | 2 | 1.74 | 1.74 | 65.81 |
+| queued-2 | 4 | 4/8 | 4 | 1.75 | 1.77 | 64.86 |
+| queued-2 | 6 | 4/12 | 8 | 1.77 | 1.78 | 64.79 |
+| queued-2 | 8 | 4/16 | 12 | 1.76 | 1.77 | 64.38 |
+| queued-2 + active long lane | 1 | 1/1 | 0 | 3.22 | 3.22 | 17.37 |
+| queued-2 + active long lane | 2 | 2/2 | 0 | 4.21 | 4.22 | 26.35 |
+| queued-2 + active long lane | 3 | 2/3 | 1 | 4.42 | 4.42 | 25.95 |
+| queued-2 + active long lane | 4 | 2/4 | 2 | 4.68 | 4.68 | 24.44 |
+| queued-2 + active long lane | 6 | 2/6 | 4 | 4.80 | 4.80 | 23.88 |
+| queued-2 + active long lane | 8 | 2/8 | 6 | 4.64 | 4.64 | 24.67 |
+
+Concurrent long stream: HTTP 200, 67535 input tokens, 0 cached tokens, first visible text in 75.14 s, 31.70 decode tok/s, exact early-label recall: True.
+
+This used synthetic traffic and a direct loopback long lane, not Buzz Desktop or a multi-request decode-batching feature. No live provider or router was changed.
+
+<!-- mixed-stream-addendum:end -->
