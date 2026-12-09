@@ -2,11 +2,9 @@
 
 from pathlib import Path
 
-from . import dense
 from .errors import BackendUnavailable, MemoryFitError, UnsupportedDtype
 from .gguf_file import read_gguf
 from .gguf_tokenizer import GGUFTokenizer
-from .gguf_weights import WeightStore
 from .kernels import mps_available
 from .chat_template import apply_prompt
 from .memory import DEFAULT_CONTEXT, assess, kv_bytes, require_fit
@@ -35,6 +33,7 @@ class MpsBackend:
         """Header-only inspect. Resident size is the packed weights, one matmul, and KV."""
         from .memory import machine_memory_bytes
         path = _gguf_path(model)
+        from . import dense
         gguf = read_gguf(path)
         from .ggml_types import refuse_storage
         names = {info.name: info for info in gguf.tensors}
@@ -109,6 +108,7 @@ class MpsBackend:
             from .torch_ops import greedy_mps
             ids = greedy_mps(loaded.weights, loaded.shape, token_ids, max_tokens)
         else:
+            from . import dense
             ids = dense.greedy(loaded.weights.get, loaded.shape, token_ids, max_tokens)
         text = ""
         if loaded.tokenizer.tokens:
@@ -130,6 +130,7 @@ class _Loaded:
         self.path = Path(report["model"])
         self._handle = open(self.path, "rb")
         self.resident = resident
+        from .gguf_weights import WeightStore  # numpy is needed only once a GGUF is opened
         self.weights = WeightStore(report["gguf"], self._handle, device, resident)
         self.tokenizer = GGUFTokenizer(report["gguf"].metadata)
 
