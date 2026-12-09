@@ -147,12 +147,15 @@ class TinyQwenTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path, plain = self._write(directory, weights)
             backend = MpsBackend()
-            report = backend.inspect(path, bytes_per=2, context=4)
+            report = backend.inspect(path, context=4, budget=64 * 1024 ** 3, device="cpu")
             elems = sum(info.n_elements for info in report["gguf"].tensors if info.name.endswith(".weight"))
-            self.assertEqual(report["weight_bytes"], elems * 2)
-            self.assertEqual(report["fit"].resident, report["weight_bytes"] + report["kv_bytes"])
-            self.assertGreater(report["weight_bytes"], report["file_bytes"])
-            self.assertEqual(report["strategy"], "resident")
+            self.assertEqual(report["strategy"], "quantized")
+            self.assertLess(report["weight_bytes"], elems * 2)
+            self.assertLessEqual(report["weight_bytes"], report["file_bytes"])
+            self.assertEqual(
+                report["fit"].resident,
+                report["weight_bytes"] + report["scratch_bytes"] + report["kv_bytes"],
+            )
             with self.assertRaises(MemoryFitError):
                 backend.load(path, device="cpu", budget=1000)
             loaded = backend.load(path, device="cpu")

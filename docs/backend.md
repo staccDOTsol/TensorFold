@@ -2,8 +2,9 @@
 
 `tools/backend/registry.py` is the plug-in point for a process that has to choose a backend.
 
-Register a backend under one of `rocm`, `mlx`, `mps`, `cpu`. This tree registers `rocm` and `cpu`.
-`mlx` and `mps` are reserved for the Apple backends; register those names from that work, and do not add a second registry.
+Register a backend under one of `rocm`, `mlx`, `mps`, `cpu`. `default_registry()` registers `rocm` and a
+quantized CPU fallback. `tensorfold_backends.registry.build_registry()` adds MLX, MPS, and the GGUF CPU
+decoder on that same object. There is not a second registry.
 
 `resolve()` with no argument returns the first available backend in that order.
 `resolve(name)` returns that backend or refuses it. A registered backend whose runtime is missing is refused, not silently replaced.

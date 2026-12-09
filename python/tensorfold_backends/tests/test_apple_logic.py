@@ -14,7 +14,8 @@ from tensorfold_backends.catalog import KnownModel, is_uncensored, owner_models,
 from tensorfold_backends.cli import main
 from tensorfold_backends.errors import BackendUnavailable, FullPrecisionRefused, UnsupportedDtype
 from tensorfold_backends.kernels import dispatch, mps_available, refuse_dtype
-from tensorfold_backends.memory import M3_PRO_BYTES, kv_bytes, qwen3_resident
+from tensorfold_backends.chat_template import render_chat
+from tensorfold_backends.memory import M3_PRO_BYTES, kv_bytes, parse_meminfo, parse_sysctl_memsize, qwen3_resident
 from tensorfold_backends.quant_map import choose_loader, parse_quantization
 from tensorfold_backends.registry import get, names, prefer_backend
 
@@ -108,16 +109,16 @@ class RegistryTests(unittest.TestCase):
             "import tensorfold_backends\n"
             "assert 'mlx' not in sys.modules, sorted(sys.modules)\n"
             "assert 'torch' not in sys.modules, sorted(sys.modules)\n"
-            "assert tensorfold_backends.names() == ('mlx', 'mps')\n"
+            "assert tensorfold_backends.names() == ('rocm', 'mlx', 'mps', 'cpu')\n"
         )
         ran = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False)
         self.assertEqual(ran.returncode, 0, ran.stderr)
-        self.assertEqual(names(), ("mlx", "mps"))
+        self.assertEqual(names(), ("rocm", "mlx", "mps", "cpu"))
 
     def test_auto_backend_is_mlx_then_mps_then_cpu(self):
+        self.assertEqual(prefer_backend("model.gguf", rocm=True, mlx=True, mps=True), "rocm")
         self.assertEqual(prefer_backend("staccs/Qwen3-32B-lecore-mlx", mlx=True, mps=True), "mlx")
-        self.assertEqual(prefer_backend("staccs/Qwen3-32B-lecore-mlx", mlx=False, mps=True), "mps")
-        self.assertEqual(prefer_backend("staccs/Qwen3-32B-lecore-mlx", mlx=False, mps=False), "cpu")
+        self.assertIsNone(prefer_backend("staccs/Qwen3-32B-lecore-mlx", mlx=False, mps=True))
         self.assertEqual(prefer_backend("model.gguf", mlx=True, mps=True), "mps")
         self.assertEqual(prefer_backend("model.gguf", mlx=True, mps=False), "cpu")
 
@@ -200,15 +201,23 @@ class RegistryTests(unittest.TestCase):
         self.assertIn("full-precision", stderr.getvalue())
         stderr = io.StringIO()
         with redirect_stderr(stderr):
-            status = main(["generate", "--backend", "mps", "--model", "unused.gguf", "--prompt", "Hi"])
+            status = main(["generate", "--backend", "cpu", "--model", "unused.gguf", "--prompt", "Hi"])
         self.assertEqual(status, 1)
-        self.assertIn("--tokens", stderr.getvalue())
+        self.assertIn("backend cpu", stderr.getvalue())
+        self.assertNotIn("unknown backend", stderr.getvalue())
         stderr = io.StringIO()
         with redirect_stderr(stderr):
             status = main(["generate", "--model", "unused.gguf", "--prompt", "Hi"])
         self.assertEqual(status, 1)
-        self.assertIn("backend cpu", stderr.getvalue())
-        self.assertIn("--tokens", stderr.getvalue())
+        self.assertRegex(stderr.getvalue(), r"backend (mps|cpu)")
+        self.assertNotIn("unknown backend", stderr.getvalue())
+
+    def test_memory_parsers_and_chat_markers(self):
+        self.assertEqual(parse_sysctl_memsize("25769803776\n"), 24 * 1024 ** 3)
+        self.assertEqual(parse_meminfo("MemTotal: 1024 kB\n"), 1024 * 1024)
+        rendered = render_chat("<|im_start|>{%", "Hello")
+        self.assertIn("<|im_start|>user\nHello<|im_end|>", rendered)
+        self.assertTrue(rendered.endswith("<|im_start|>assistant\n"))
 
 
 if __name__ == "__main__":

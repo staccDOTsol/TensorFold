@@ -127,8 +127,7 @@ pub fn plan(integrated: bool, card: MemInfo, text: ?[]const u8, vram: ?u64, env:
     const source = sourceOf(integrated, card, vram);
     var c = if (source == .host) counts(true, card, text) catch return error.HostMemoryUnavailable else card;
     const shared = source == .host;
-    // The driver's totalGlobalMem is the pool. A VGM carve-out leaves the OS only the leftover, so that
-    // leftover is not a cap. A small BIOS carve-out whose driver total is below OS RAM is not inflated either.
+    // totalGlobalMem is the pool: a VGM leftover is not a cap, and a small carve-out below OS RAM is not inflated.
     if (shared and vram != null and card.total > 0 and driverPool(card, c, vram.?)) c = card;
     const reserve = reserveBytes(env.reserve, c.total, shared) catch return error.BadReserve;
     const limit = limitBytes(env.limit) catch return error.BadLimit;

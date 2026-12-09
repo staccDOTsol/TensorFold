@@ -20,7 +20,7 @@ ranker keeps the fitting lecore MLX repos and refuses those GGUFs.
 | `staccs/Qwen3-32B-lecore-19g-mlx` | MLX | Same map shape; the published export stayed at 4-bit linears. |
 | `staccs/gemma-3-27b-it-lecore-mlx` | MLX | Per-module affine, group 64, 4-bit embeddings. Gemma text is not decoded on MPS. |
 | `staccs/Qwen4-35B-A3B-MLX-3bit-SSD-PLE-Qwencoin` | MLX | 3-bit affine core plus per-module overrides. The n-gram PLE table stays on SSD. |
-| `staccs/Qwen3-32B-lecore-GGUF` | MPS | K-quant companion. Dequantized float16 stays resident, so this 32B file does not fit 36 GB. |
+| `staccs/Qwen3-32B-lecore-GGUF` | MPS or CPU | K-quant companion. Packed weights stay resident; one matmul is expanded at a time. |
 
 lecore in these repos is not a separate tensor type. It is MLX affine quantization with a per-module `bits` and
 `group_size` under `quantization` in `config.json`. `mlx_lm.load` is the loader for every repo except the Qwen4
@@ -32,11 +32,12 @@ mlx-lm 0.32 does not accept `temp` on `generate_step`.
 Catalog weight figures are the sizes those model cards and the Qwen4 loader text publish (13.00 GB, 18.62 GB,
 17.39 GiB resident, 19.37 GiB of PLE on SSD). This checkout did not weigh the files.
 
-MPS dequantizes every weight once into resident float16 on the device and drops the float32 host array.
-Decode keeps a KV cache, so a new token does not rebuild the prompt or upload the weights again.
-`inspect` reports that resident size (dequantized weights plus KV), not the GGUF file size and not one layer.
-A 32B GGUF expanded to float16 does not fit in 36 GB and is refused. Use the MLX backend for that repo.
-A smaller K-quant, such as a 2.5 GB Q4_K_M, dequantizes to a few times the file size and can fit.
+MPS and CPU keep the GGUF payloads packed. Each matmul dequantizes that one tensor and drops it, so the
+resident set stays near the file size plus KV, not the float16 expansion (about 8 GB for a 4B, which measured
+18.4 GB of footprint). Decode keeps a KV cache. `generate` reads installed RAM with `sysctl -n hw.memsize`
+on macOS and `/proc/meminfo` on Linux; `--budget-gib` overrides it. Omit `--backend` and the order is rocm,
+mlx, MPS, CPU. A prompt is wrapped with the GGUF `tokenizer.chat_template` or the HF tokenizer template
+unless you pass `--raw`. `--backend cpu` is its own registry entry.
 
 ## Install on the Mac
 
@@ -86,19 +87,23 @@ sudo sysctl iogpu.wired_limit_mb=30000
 
 `list` and `inspect` print that command when the resident set is large. PLE bytes are not part of the resident set.
 
-Omit `--backend` and the command picks mlx, then MPS, then CPU. A `.gguf` path skips mlx.
-MPS takes token ids. It does not ship a tokenizer. The 32B lecore GGUF is refused on a 36 GB budget because the
-dequantized float16 weights do not fit. Point `--model` at a smaller K-quant whose `inspect` line is not `refuse`:
+Omit `--backend` and the order is rocm, then mlx, then MPS, then CPU. A `.gguf` path skips mlx.
+A prompt is wrapped with the checkpoint's chat template unless you pass `--raw`.
 
 ```sh
 python3 -m tensorfold_backends inspect /path/to/model-q4_k_m.gguf
 python3 -m tensorfold_backends generate \
   --model /path/to/model-q4_k_m.gguf \
-  --tokens 151644,872,198 \
+  --prompt "Hello" \
+  --max-tokens 16
+python3 -m tensorfold_backends generate \
+  --backend cpu \
+  --model /path/to/model-q4_k_m.gguf \
+  --prompt "Hello" \
   --max-tokens 16
 ```
 
-`--backend cpu` or `--device cpu` runs the same dequant and the NumPy Qwen3 forward. That is the path the unit tests exercise.
+`--backend cpu` is the NumPy path. It uses the same KV cache and the same packed weights.
 
 ## Tests
 

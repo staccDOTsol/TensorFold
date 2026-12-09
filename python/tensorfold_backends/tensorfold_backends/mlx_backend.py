@@ -15,6 +15,10 @@ class MlxBackend:
 
     name = "mlx"
 
+    def formats(self):
+        """MLX affine and lecore maps. This backend does not read a GGUF file."""
+        return ("mlx-affine",)
+
     def available(self):
         """True when both mlx and mlx-lm import. That is an Apple Silicon install."""
         try:
@@ -86,10 +90,12 @@ class MlxBackend:
             loaded, tokenizer = mlx_lm.load(str(target))
         return {"backend": self.name, "model": loaded, "tokenizer": tokenizer, "report": report}
 
-    def generate(self, loaded, prompt, max_tokens=32, context=DEFAULT_CONTEXT):
+    def generate(self, loaded, prompt, max_tokens=32, context=DEFAULT_CONTEXT, raw=False):
         """Greedy text from mlx_lm. mlx-lm 0.32 takes a sampler, not temp."""
         import mlx_lm
         from mlx_lm.sample_utils import make_sampler
+        from .chat_template import apply_prompt
+        prompt = apply_prompt(loaded["tokenizer"], prompt, raw=raw)
         text = mlx_lm.generate(
             loaded["model"], loaded["tokenizer"], prompt=prompt, max_tokens=max_tokens,
             verbose=False, sampler=make_sampler(temp=0.0), max_kv_size=context,

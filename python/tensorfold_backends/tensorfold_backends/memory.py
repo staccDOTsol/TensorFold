@@ -1,4 +1,7 @@
-"""Unified-memory fit for a 36 GB Apple Silicon Mac. Arithmetic only, no device calls."""
+"""Unified-memory fit. The budget is the machine's RAM unless a caller passes one."""
+
+import sys
+from pathlib import Path
 
 from .errors import MemoryFitError
 
@@ -8,6 +11,31 @@ M3_PRO_BYTES = 36 * 1024 ** 3
 DEFAULT_RESERVE_BYTES = 8 * 1024 ** 3
 WIRED_LIMIT_MB = 30000
 DEFAULT_CONTEXT = 8192
+
+
+def parse_sysctl_memsize(text):
+    """Bytes from `sysctl -n hw.memsize`."""
+    return int(str(text).strip())
+
+
+def parse_meminfo(text):
+    """Bytes from a /proc/meminfo MemTotal line. The kernel reports that field in KiB."""
+    for line in str(text).splitlines():
+        if line.startswith("MemTotal:"):
+            return int(line.split()[1]) * 1024
+    raise ValueError("MemTotal is missing")
+
+
+def machine_memory_bytes():
+    """Installed RAM. macOS uses sysctl hw.memsize; Linux uses MemTotal."""
+    if sys.platform == "darwin":
+        import subprocess
+        out = subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True)
+        return parse_sysctl_memsize(out)
+    meminfo = Path("/proc/meminfo")
+    if meminfo.is_file():
+        return parse_meminfo(meminfo.read_text(encoding="utf-8"))
+    raise MemoryFitError("could not read installed RAM from sysctl hw.memsize or /proc/meminfo")
 
 
 class Fit:
