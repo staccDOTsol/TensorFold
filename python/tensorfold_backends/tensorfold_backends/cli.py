@@ -6,7 +6,7 @@ import sys
 from .catalog import owner_models, rank_models
 from .errors import BackendError, UnsupportedDtype
 from .memory import M3_PRO_BYTES
-from .registry import get
+from .registry import get, select_backend
 
 
 def main(argv=None):
@@ -27,7 +27,8 @@ def _main(argv):
     inspect.add_argument("--context", type=int, default=8192)
     inspect.add_argument("--budget-gib", type=float, default=36)
     gen = sub.add_parser("generate", help="greedy decode; MLX takes text, MPS takes token ids")
-    gen.add_argument("--backend", required=True, choices=("mlx", "mps"))
+    gen.add_argument("--backend", choices=("mlx", "mps", "cpu"), default=None,
+                     help="omit to pick mlx, then mps, then cpu")
     gen.add_argument("--model", required=True)
     gen.add_argument("--prompt", default="")
     gen.add_argument("--tokens", default="", help="comma-separated token ids for the MPS backend")
@@ -74,9 +75,13 @@ def _inspect(args):
 
 
 def _generate(args):
-    backend = get(args.backend)
+    if args.backend is None:
+        name, backend = select_backend(args.model)
+    else:
+        name, backend = args.backend, get("mps" if args.backend == "cpu" else args.backend)
+    print(f"backend {name}", file=sys.stderr)
     budget = M3_PRO_BYTES
-    if args.backend == "mlx":
+    if name == "mlx":
         if not args.prompt:
             raise UnsupportedDtype("mlx generate needs --prompt")
         loaded = backend.load(
@@ -88,7 +93,7 @@ def _generate(args):
     if not args.tokens:
         raise UnsupportedDtype("mps generate needs --tokens; text prompts go through --backend mlx")
     ids = [int(part) for part in args.tokens.split(",") if part != ""]
-    device = args.device or None
+    device = args.device or ("cpu" if name == "cpu" else None)
     loaded = backend.load(args.model, device=device, context=args.context, budget=budget)
     try:
         result = backend.generate(loaded, ids, max_tokens=args.max_tokens)

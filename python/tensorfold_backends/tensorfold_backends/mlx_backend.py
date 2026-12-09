@@ -87,11 +87,12 @@ class MlxBackend:
         return {"backend": self.name, "model": loaded, "tokenizer": tokenizer, "report": report}
 
     def generate(self, loaded, prompt, max_tokens=32, context=DEFAULT_CONTEXT):
-        """Greedy text from mlx_lm. Temperature is fixed at 0; there is no BF16 switch."""
+        """Greedy text from mlx_lm. mlx-lm 0.32 takes a sampler, not temp."""
         import mlx_lm
+        from mlx_lm.sample_utils import make_sampler
         text = mlx_lm.generate(
-            loaded["model"], loaded["tokenizer"], prompt=prompt,
-            max_tokens=max_tokens, verbose=False, temp=0.0, max_kv_size=context,
+            loaded["model"], loaded["tokenizer"], prompt=prompt, max_tokens=max_tokens,
+            verbose=False, sampler=make_sampler(temp=0.0), max_kv_size=context,
         )
         return {"text": text, "backend": self.name}
 

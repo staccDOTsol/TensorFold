@@ -1,4 +1,4 @@
-"""PyTorch MPS backend. GGUF K-quants are dequantized per layer; FP8 and BF16 are refused."""
+"""PyTorch MPS backend. GGUF K-quants are dequantized once to resident fp16. FP8 and BF16 are refused."""
 
 from pathlib import Path
 
@@ -22,34 +22,37 @@ class MpsBackend:
         return mps_available()
 
     def inspect(self, model, *, context=DEFAULT_CONTEXT, budget=M3_PRO_BYTES, bytes_per=2):
-        """Header-only GGUF inspect. `bytes_per` is 2 for FP16 on MPS and 4 for the CPU reference."""
+        """Header-only GGUF inspect. Resident size is every weight in fp16 (or fp32 on CPU) plus KV."""
         path = _gguf_path(model)
         gguf = read_gguf(path)
         from .ggml_types import refuse_storage
         names = {info.name: info for info in gguf.tensors}
         shape = dense.shape_from_tensors(set(names), gguf.metadata)
+        weight_bytes = 0
         for info in gguf.tensors:
-            if info.name.endswith(".weight"):
-                refuse_storage(info.ggml_type, len(info.shape), info.name)
+            if not info.name.endswith(".weight"):
+                continue
+            refuse_storage(info.ggml_type, len(info.shape), info.name)
+            weight_bytes += info.n_elements * bytes_per
         _fill_shape(shape, names)
-        hot, kv = _hot_bytes(names, shape, context, bytes_per)
-        full = sum(info.n_elements for info in gguf.tensors) * bytes_per + kv
+        kv = kv_bytes(shape.layers, shape.kv_heads, shape.head_dim, context, bytes_per=bytes_per)
+        resident = weight_bytes + kv
         file_bytes = path.stat().st_size
-        fit = assess(hot, budget=budget, kv=kv, file_bytes=file_bytes, label=path.name)
-        strategy = "materialize" if full <= budget - fit.reserve else "layerwise"
-        if strategy == "layerwise":
-            fit.messages.append(
-                "full dequant does not fit; decode reads each layer from the GGUF as it runs"
-            )
+        fit = assess(resident, budget=budget, kv=kv, file_bytes=file_bytes, label=path.name)
+        fit.messages.append(
+            f"dequantized weights are {weight_bytes} bytes and stay resident; "
+            f"the GGUF file is {file_bytes} bytes"
+        )
         return {
             "backend": self.name,
             "model": str(path),
-            "strategy": strategy,
+            "strategy": "resident",
             "fit": fit,
             "shape": shape,
             "gguf": gguf,
-            "hot_bytes": hot,
-            "full_bytes": full,
+            "weight_bytes": weight_bytes,
+            "kv_bytes": kv,
+            "full_bytes": resident,
             "file_bytes": file_bytes,
             "bytes_per": bytes_per,
         }
@@ -67,23 +70,25 @@ class MpsBackend:
         if report["fit"].level == "refuse" and not allow_oversubscribe:
             raise MemoryFitError("; ".join(report["fit"].messages))
         loaded = _Loaded(report, device)
-        if report["strategy"] == "materialize":
-            for info in report["gguf"].tensors:
-                loaded.get(info.name)
+        try:
+            loaded.materialize()
+        except Exception:
+            loaded.close()
+            raise
         return loaded
 
     def generate(self, loaded, token_ids, max_tokens=16):
-        """Greedy token ids. Text prompts belong on the MLX backend, which owns the tokenizer."""
+        """Greedy token ids from the resident weights and a KV cache."""
         if loaded.device == "mps":
             from .torch_ops import greedy_mps
-            ids = greedy_mps(loaded.get, loaded.shape, token_ids, max_tokens)
+            ids = greedy_mps(loaded.weights, loaded.shape, token_ids, max_tokens)
         else:
             ids = dense.greedy(loaded.get, loaded.shape, token_ids, max_tokens)
         return {"token_ids": ids, "backend": self.name, "device": loaded.device, "strategy": loaded.strategy}
 
 
 class _Loaded:
-    """A GGUF whose tensors are dequantized on read. Layerwise mode does not keep a cache."""
+    """Weights dequantized once. MPS keeps float16 on device and drops the host array."""
 
     def __init__(self, report, device):
         self.report = report
@@ -93,24 +98,35 @@ class _Loaded:
         self.path = Path(report["model"])
         self._gguf = report["gguf"]
         self._handle = open(self.path, "rb")
-        self._cache = {} if self.strategy == "materialize" else None
+        self.weights = {}
         self.reads = 0
 
-    def get(self, name):
-        """Float32 array for `name`. Materialized loads cache it; layerwise loads read the file again."""
-        if self._cache is not None and name in self._cache:
-            return self._cache[name]
-        info = self._gguf.tensor(name)
+    def materialize(self):
+        """Read each weight once. On MPS the only copy that remains is float16 on device."""
+        for info in self._gguf.tensors:
+            if info.name.endswith(".weight"):
+                self._read(info)
+        self._handle.close()
+
+    def _read(self, info):
         raw = self._gguf.read_tensor(info, self._handle)
-        array = dequantize_tensor(info, raw).astype(np.float32, copy=False)
+        host = np.ascontiguousarray(dequantize_tensor(info, raw), dtype=np.float32)
         self.reads += 1
-        if self._cache is not None:
-            self._cache[name] = array
-        return array
+        if self.device == "mps":
+            import torch
+            self.weights[info.name] = torch.tensor(host, device="mps", dtype=torch.float16)
+            del host
+            return
+        self.weights[info.name] = host
+
+    def get(self, name):
+        """The resident weight. A missing name was not in the GGUF."""
+        return self.weights[name]
 
     def close(self):
-        """Close the GGUF fd."""
-        self._handle.close()
+        """Release the file if materialize did not already close it."""
+        if not self._handle.closed:
+            self._handle.close()
 
 
 def _gguf_path(model):
@@ -129,23 +145,6 @@ def _fill_shape(shape, names):
     shape.vocab = int(embed[0])
     shape.hidden = int(embed[1])
     shape.intermediate = int(names["blk.0.ffn_gate.weight"].shape[0])
-
-
-def _hot_bytes(names, shape, context, bytes_per):
-    def elems(name):
-        return names[name].n_elements
-
-    embed = elems("token_embd.weight") * bytes_per
-    head = 0 if shape.tied else elems("output.weight") * bytes_per
-    suffixes = (
-        "attn_norm.weight", "attn_q.weight", "attn_k.weight", "attn_v.weight", "attn_output.weight",
-        "ffn_norm.weight", "ffn_gate.weight", "ffn_up.weight", "ffn_down.weight",
-    )
-    if shape.qk_norm:
-        suffixes = suffixes + ("attn_q_norm.weight", "attn_k_norm.weight")
-    layer = sum(elems(f"blk.0.{suffix}") for suffix in suffixes) * bytes_per
-    kv = kv_bytes(shape.layers, shape.kv_heads, shape.head_dim, context, bytes_per=bytes_per)
-    return embed + head + layer + kv, kv
 
 
 def require_loaded(loaded):

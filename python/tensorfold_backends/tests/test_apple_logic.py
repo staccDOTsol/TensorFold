@@ -2,6 +2,7 @@
 
 import io
 import json
+import subprocess
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -15,7 +16,7 @@ from tensorfold_backends.errors import BackendUnavailable, FullPrecisionRefused,
 from tensorfold_backends.kernels import dispatch, mps_available, refuse_dtype
 from tensorfold_backends.memory import M3_PRO_BYTES, kv_bytes, qwen3_resident
 from tensorfold_backends.quant_map import choose_loader, parse_quantization
-from tensorfold_backends.registry import get, names
+from tensorfold_backends.registry import get, names, prefer_backend
 
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -100,9 +101,60 @@ class MemoryTests(unittest.TestCase):
 
 class RegistryTests(unittest.TestCase):
     def test_import_does_not_pull_mlx_or_torch(self):
-        self.assertNotIn("mlx", sys.modules)
-        self.assertNotIn("torch", sys.modules)
+        root = str(Path(__file__).resolve().parents[1])
+        script = (
+            "import sys\n"
+            f"sys.path.insert(0, {root!r})\n"
+            "import tensorfold_backends\n"
+            "assert 'mlx' not in sys.modules, sorted(sys.modules)\n"
+            "assert 'torch' not in sys.modules, sorted(sys.modules)\n"
+            "assert tensorfold_backends.names() == ('mlx', 'mps')\n"
+        )
+        ran = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(names(), ("mlx", "mps"))
+
+    def test_auto_backend_is_mlx_then_mps_then_cpu(self):
+        self.assertEqual(prefer_backend("staccs/Qwen3-32B-lecore-mlx", mlx=True, mps=True), "mlx")
+        self.assertEqual(prefer_backend("staccs/Qwen3-32B-lecore-mlx", mlx=False, mps=True), "mps")
+        self.assertEqual(prefer_backend("staccs/Qwen3-32B-lecore-mlx", mlx=False, mps=False), "cpu")
+        self.assertEqual(prefer_backend("model.gguf", mlx=True, mps=True), "mps")
+        self.assertEqual(prefer_backend("model.gguf", mlx=True, mps=False), "cpu")
+
+    def test_generate_passes_sampler_not_temp(self):
+        import types
+        recorded = {}
+
+        def generate(model, tokenizer, prompt, **kwargs):
+            recorded.update(kwargs)
+            return "ok"
+
+        fake = types.ModuleType("mlx_lm")
+        fake.generate = generate
+        sample = types.ModuleType("mlx_lm.sample_utils")
+
+        def make_sampler(temp=0.0):
+            return ("sampler", temp)
+
+        sample.make_sampler = make_sampler
+        saved = {name: sys.modules.get(name) for name in ("mlx_lm", "mlx_lm.sample_utils")}
+        sys.modules["mlx_lm"] = fake
+        sys.modules["mlx_lm.sample_utils"] = sample
+        try:
+            result = get("mlx").generate(
+                {"model": object(), "tokenizer": object()}, "Hi", max_tokens=4, context=8,
+            )
+        finally:
+            for name, module in saved.items():
+                if module is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = module
+        self.assertEqual(result["text"], "ok")
+        self.assertNotIn("temp", recorded)
+        self.assertEqual(recorded["sampler"], ("sampler", 0.0))
+        self.assertEqual(recorded["max_kv_size"], 8)
+        self.assertFalse(recorded["verbose"])
 
     def test_mlx_load_is_unavailable_without_the_wheel(self):
         backend = get("mlx")
@@ -150,6 +202,12 @@ class RegistryTests(unittest.TestCase):
         with redirect_stderr(stderr):
             status = main(["generate", "--backend", "mps", "--model", "unused.gguf", "--prompt", "Hi"])
         self.assertEqual(status, 1)
+        self.assertIn("--tokens", stderr.getvalue())
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            status = main(["generate", "--model", "unused.gguf", "--prompt", "Hi"])
+        self.assertEqual(status, 1)
+        self.assertIn("backend cpu", stderr.getvalue())
         self.assertIn("--tokens", stderr.getvalue())
 
 

@@ -139,41 +139,42 @@ class TinyQwenTests(unittest.TestCase):
         write_gguf(path, meta, tensors)
         return path, plain
 
-    def test_roundtrip_and_layerwise_matches_materialized_logits(self):
-        from tensorfold_backends.dense import forward
+    def test_resident_fit_and_kv_cache_match_full_prefill(self):
+        from tensorfold_backends.dense import KVCache, forward, greedy, step
+        from tensorfold_backends.errors import MemoryFitError
         from tensorfold_backends.mps_backend import MpsBackend
         weights = self._weights()
         with tempfile.TemporaryDirectory() as directory:
             path, plain = self._write(directory, weights)
             backend = MpsBackend()
-            if backend.available():
-                self.skipTest("MPS is available; this test only runs the CPU dequant path")
-            hot = backend.inspect(path, budget=10_000_000)
-            self.assertEqual(hot["strategy"], "layerwise")
-            self.assertNotEqual(hot["fit"].level, "refuse")
-            wide = backend.inspect(path)
-            self.assertEqual(wide["strategy"], "materialize")
-            layerwise = backend.load(path, device="cpu", budget=10_000_000)
+            report = backend.inspect(path, bytes_per=2, context=4)
+            elems = sum(info.n_elements for info in report["gguf"].tensors if info.name.endswith(".weight"))
+            self.assertEqual(report["weight_bytes"], elems * 2)
+            self.assertEqual(report["fit"].resident, report["weight_bytes"] + report["kv_bytes"])
+            self.assertGreater(report["weight_bytes"], report["file_bytes"])
+            self.assertEqual(report["strategy"], "resident")
+            with self.assertRaises(MemoryFitError):
+                backend.load(path, device="cpu", budget=1000)
+            loaded = backend.load(path, device="cpu")
             try:
-                tokens = np.array([1, 3], dtype=np.int64)
-                got = forward(layerwise.get, layerwise.shape, tokens)
-                direct = forward(plain.get, layerwise.shape, tokens)
-                self.assertTrue(np.allclose(got, direct, atol=1e-5))
-                reads = layerwise.reads
-                forward(layerwise.get, layerwise.shape, tokens)
-                self.assertGreater(layerwise.reads, reads)
-                self.assertEqual(int(np.argmax(got[-1])), int(np.argmax(direct[-1])))
+                self.assertEqual(loaded.reads, len(loaded.weights))
+                tokens = np.array([1, 3, 5], dtype=np.int64)
+                full = forward(plain.get, loaded.shape, tokens)
+                cache = KVCache(loaded.shape)
+                prefill = step(loaded.get, loaded.shape, tokens[:2], cache)
+                nxt = step(loaded.get, loaded.shape, tokens[2:], cache)
+                self.assertTrue(np.allclose(prefill, full[:2], atol=1e-5))
+                self.assertTrue(np.allclose(nxt, full[2:], atol=1e-5))
+                reads = loaded.reads
+                ids = greedy(loaded.get, loaded.shape, tokens[:2], 2)
+                self.assertEqual(loaded.reads, reads)
+                self.assertEqual(len(ids), 4)
+                prefill_logits = forward(plain.get, loaded.shape, tokens[:2])
+                self.assertEqual(ids[2], int(np.argmax(prefill_logits[-1])))
+                follow = forward(plain.get, loaded.shape, np.asarray(ids[:3], dtype=np.int64))
+                self.assertEqual(ids[3], int(np.argmax(follow[-1])))
             finally:
-                layerwise.close()
-            held = backend.load(path, device="cpu")
-            try:
-                again = forward(held.get, held.shape, np.array([1, 3], dtype=np.int64))
-                self.assertTrue(np.allclose(again, direct, atol=1e-5))
-                cached = held.reads
-                forward(held.get, held.shape, np.array([1], dtype=np.int64))
-                self.assertEqual(held.reads, cached)
-            finally:
-                held.close()
+                loaded.close()
 
     def test_gemma_architecture_is_refused(self):
         from tensorfold_backends.errors import UnsupportedDtype

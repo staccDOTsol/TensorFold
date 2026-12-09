@@ -27,3 +27,20 @@ def get(name):
 def available():
     """Name to bool. A missing wheel is False, not an exception."""
     return {name: get(name).available() for name in names()}
+
+
+def prefer_backend(model, *, mlx, mps):
+    """mlx, then mps, then cpu. A GGUF file cannot use mlx, so it starts at mps."""
+    if not str(model).endswith(".gguf") and mlx:
+        return "mlx"
+    if mps:
+        return "mps"
+    return "cpu"
+
+
+def select_backend(model):
+    """The backend object for `prefer_backend`, using what this process can import."""
+    choice = prefer_backend(model, mlx=get("mlx").available(), mps=get("mps").available())
+    if choice == "cpu":
+        return "cpu", get("mps")
+    return choice, get(choice)

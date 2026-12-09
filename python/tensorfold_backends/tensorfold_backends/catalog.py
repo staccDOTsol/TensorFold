@@ -5,7 +5,7 @@ from .memory import (
     M3_PRO_BYTES,
     assess,
     kv_bytes,
-    qwen3_resident,
+    qwen3_counts,
 )
 
 # Name fragments the owner asked to prefer. Ranking only; it does not download a repo.
@@ -65,7 +65,7 @@ def owner_models():
         KnownModel(
             "staccs/Qwen3-32B-lecore-GGUF", "qwen3", "mps", "gguf", 13_120_000_000,
             _qwen3_dims(), False,
-            "lecore K-quant companion (Q2_K, Q3_K, Q4_K, Q8_0); MPS dequants a layer at a time",
+            "lecore K-quant companion; MPS keeps the full fp16 dequant resident, so this 32B export does not fit 36 GB",
         ),
         KnownModel(
             "staccs/gemma-3-27b-it-lecore-mlx", "gemma3", "mlx", "lecore-mlx", None,
@@ -98,10 +98,12 @@ def resident_bytes(model, seq=DEFAULT_CONTEXT):
     if not dims:
         return None, 0
     if model.kind == "gguf":
-        return qwen3_resident(
+        params = qwen3_counts(
             dims["hidden"], dims["layers"], dims["intermediate"], dims["vocab"],
-            dims["heads"], dims["kv_heads"], dims["head_dim"], dims["tied"], seq,
+            dims["heads"], dims["kv_heads"], dims["head_dim"], dims["tied"],
         )
+        kv = kv_bytes(dims["layers"], dims["kv_heads"], dims["head_dim"], seq)
+        return params * 2 + kv, kv
     kv = kv_bytes(dims["full_layers"], dims["kv_heads"], dims["head_dim"], seq)
     if model.weight_bytes is None:
         return None, kv
@@ -127,7 +129,7 @@ def fit_model(model, *, budget=M3_PRO_BYTES, seq=DEFAULT_CONTEXT):
             f"PLE table {model.ple_ssd_bytes} bytes is read from SSD and is not part of the resident set"
         )
     if model.kind == "gguf":
-        fit.messages.append("full FP16 materialization of this GGUF is not attempted; decode dequants one layer at a time")
+        fit.messages.append("fit counts every weight as resident float16 after dequant, plus the KV cache")
     return fit
 
 
