@@ -37,7 +37,11 @@ if errorlevel 1 (
   echo ninja.exe is not on PATH 1>&2
   exit /b 1
 )
-cmake -S . -B build-hip -G Ninja -DGGML_HIP=ON -DGPU_TARGETS=%GPU_TARGETS% -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=%HIP_PATH%\bin\clang.exe -DCMAKE_CXX_COMPILER=%HIP_PATH%\bin\clang++.exe
+if not "%HIP_HOST_COMPAT_FLAGS%"=="" (
+  cmake -S . -B build-hip -G Ninja -DGGML_HIP=ON -DGPU_TARGETS=%GPU_TARGETS% -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=%HIP_PATH%\bin\clang.exe -DCMAKE_CXX_COMPILER=%HIP_PATH%\bin\clang++.exe -DCMAKE_CXX_FLAGS="-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -D__CLANG__CUDA_MATH_FORWARD_DECLARES_H__ -D__CLANG_HIP_CMATH_H__" -DCMAKE_HIP_FLAGS="-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -D__CLANG__CUDA_MATH_FORWARD_DECLARES_H__ -D__CLANG_HIP_CMATH_H__"
+) else (
+  cmake -S . -B build-hip -G Ninja -DGGML_HIP=ON -DGPU_TARGETS=%GPU_TARGETS% -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=%HIP_PATH%\bin\clang.exe -DCMAKE_CXX_COMPILER=%HIP_PATH%\bin\clang++.exe
+)
 if errorlevel 1 exit /b 1
 cmake --build build-hip
 if errorlevel 1 exit /b 1

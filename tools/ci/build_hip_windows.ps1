@@ -45,6 +45,11 @@ $env:PATH = "$hip\bin;$env:PATH"
 $bitcode = Join-Path $hip "amdgcn\bitcode"
 if (-not (Test-Path $bitcode)) { throw "device bitcode not found at $bitcode" }
 Write-Host "HIP_PATH=$hip arch=$Arch bitcode=$bitcode"
+# windows-latest ships MSVC 14.52, which rejects ROCm's Clang 21 unless this opt-in is set.
+# Skip HIP's own device math prototypes so they do not clash with that STL.
+$compat = "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -D__CLANG__CUDA_MATH_FORWARD_DECLARES_H__ -D__CLANG_HIP_CMATH_H__"
+$env:HIPCC_COMPILE_FLAGS_APPEND = $compat
+$env:HIP_HOST_COMPAT_FLAGS = $compat
 
 New-Item -ItemType Directory -Force -Path "$Root\dist\windows\tensorfold" | Out-Null
 zig build native-hip -Dhip=true "-Dhip-arch=$Arch" "-Dhipcc=$hip\bin\hipcc.exe" "-Dhip-device-lib=$bitcode" -Doptimize=ReleaseFast

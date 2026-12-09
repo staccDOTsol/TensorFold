@@ -64,7 +64,7 @@ mkdir -p "$ROOT/dist/linux/llama"
 find "$src/build-hip" -type f \( -name 'libggml-hip.so' -o -name 'ggml-hip.so' -o -name 'libggml-hip.so.*' \
   -o -name 'llama-cli' -o -name 'llama-server' -o -name 'llama-quantize' -o -name 'llama-bench' \) \
   -exec cp -a {} "$ROOT/dist/linux/llama/" \;
-so=$(find "$src/build-hip" -type f \( -name 'libggml-hip.so' -o -name 'ggml-hip.so' \) -print -quit)
+so=$(find "$src/build-hip" \( -type f -o -type l \) -name 'libggml-hip.so*' -print -quit)
 test -n "$so"
 cli=$(find "$ROOT/dist/linux/llama" -type f -name llama-cli -print -quit)
 test -n "$cli"

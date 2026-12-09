@@ -17,7 +17,7 @@ RUN cmake -S . -B build-hip -G Ninja \
         -DLLAMA_CURL=OFF \
         -DCMAKE_PREFIX_PATH=/opt/rocm \
     && cmake --build build-hip --parallel \
-    && find build-hip -type f \( -name 'libggml-hip.so' -o -name 'ggml-hip.so' \) -print -quit | grep -q .
+    && find build-hip \( -type f -o -type l \) -name 'libggml-hip.so*' -print -quit | grep -q .
 ENV PATH=/opt/llama.cpp/build-hip/bin:${PATH}
 ENTRYPOINT ["llama-cli"]
 CMD ["--version"]
