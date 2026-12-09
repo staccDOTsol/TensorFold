@@ -463,8 +463,7 @@ fn localtimeWindows(t: *const platform.c.time_t, out: *Tm) ?*Tm {
 }
 extern "c" fn strftime(buf: [*]u8, max: usize, fmt: [*:0]const u8, tm: *const Tm) usize;
 
-/// A frozen wall clock for strftime_now, in seconds and microseconds since the epoch. Tests set it so two
-/// renders of a clock-reading template cannot straddle a second; null (the default) reads gettimeofday.
+/// Frozen strftime_now clock (sec, usec). Tests set it so a render cannot straddle a second; null reads gettimeofday.
 pub var frozen_clock: ?struct { sec: i64, usec: i64 } = null;
 
 /// datetime.now().strftime(): %f, %z and %Z are Python's own (naive time), the rest is the C library's.
