@@ -4,6 +4,8 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
 
 ## Unreleased
 
+- **Windows HIP gfx1151**: llama.cpp is built with `GPU_TARGETS`, Ninja, and ROCm clang, because `cl.exe` ignores `--offload-arch` and a space in the ROCm path is split. The Zig build uses `<rocm>/amdgcn/bitcode`. Shared memory is declared `alignas(16) __shared__`, and LightOn OCR's gelu uses a literal because MSVC does not define `M_SQRT1_2` (#4).
+
 - **Qwencoin fleet**: classify the collection (family, weight format, on-disk size) and select a quantized backend, with BF16 repos marked out of scope and abliterated quants ranked first.
 
 - **Flash Next CUDA**: enabled `snap_fork` so prompts parting mid-message learn and resume at `part - 1` with bit-exact replies (#7220).

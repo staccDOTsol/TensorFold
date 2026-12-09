@@ -39,7 +39,7 @@ pub fn options(b: *std.Build) Options {
         .hipcc = b.option([]const u8, "hipcc", "HIP compiler for model-free tests"),
         .hip_include = b.option([]const u8, "hip-include", "HIP header directory"),
         .hip_arch = b.option([]const u8, "hip-arch", "Exact GPU architecture for the probe code object"),
-        .device_lib = b.option([]const u8, "hip-device-lib", "ROCm device bitcode directory (default <rocm>/lib/llvm/amdgcn/bitcode; Arch: <rocm>/amdgcn/bitcode)"),
+        .device_lib = b.option([]const u8, "hip-device-lib", "ROCm bitcode. Default: <rocm>/amdgcn/bitcode when present (Windows HIP SDK 7.2), else lib/llvm/amdgcn/bitcode"),
         .relax_branches = b.option(bool, "hip-relax-branches", "Relax gfx1100 branches earlier (-amdgpu-s-branch-bits=15), for clang 21 (#1521)") orelse false,
         .prefill_negative = b.option(bool, "prefill-negative", "Plant the original zero-weight times infinity failure") orelse false,
     };
@@ -508,6 +508,14 @@ pub fn compile(b: *std.Build, cc: Hipcc, arch: []const u8, source: std.Build.Laz
     return compileSource(b, cc, arch, source, out, false);
 }
 
+/// Bitcode directory: -Dhip-device-lib, else <rocm>/amdgcn/bitcode when present, else lib/llvm/amdgcn/bitcode.
+fn deviceBitcode(b: *std.Build, root: []const u8, override: ?[]const u8) []const u8 {
+    if (override) |path| return path;
+    const bundled = b.fmt("{s}/amdgcn/bitcode", .{root});
+    if (std.Io.Dir.accessAbsolute(b.graph.io, bundled, .{})) |_| return bundled else |_| {}
+    return b.fmt("{s}/lib/llvm/amdgcn/bitcode", .{root});
+}
+
 /// `compile`, with `-O2 -fno-fast-math -fdenormal-fp-math=ieee` after the common flags when `strict`.
 fn compileSource(b: *std.Build, cc: Hipcc, arch: []const u8, source: LazyPath, out: []const u8, strict: bool) LazyPath {
     const c = caps.Caps.of(arch).?;
@@ -523,7 +531,7 @@ fn compileSource(b: *std.Build, cc: Hipcc, arch: []const u8, source: LazyPath, o
     run.addArg(b.fmt("-DTF_MATRIX={d}", .{@intFromBool(c.matrix != .none)}));
     run.addArg(b.fmt("-DTF_DOT2_SIGNED_ZERO={d}", .{@intFromBool(c.dot2_signed_zero)}));
     run.addArg(b.fmt("--rocm-path={s}", .{root}));
-    run.addArg(b.fmt("--rocm-device-lib-path={s}", .{cc.device_lib orelse b.fmt("{s}/lib/llvm/amdgcn/bitcode", .{root})}));
+    run.addArg(b.fmt("--rocm-device-lib-path={s}", .{deviceBitcode(b, root, cc.device_lib)}));
     run.addArg(b.fmt("--offload-arch={s}", .{arch}));
     // clang 21 leaves a branch of affine_dot2_stream_relu2_pair<Dot, 6, 1, 8> past simm16 on gfx1100 (#1521)
     if (cc.relax_branches and std.mem.eql(u8, arch, "gfx1100")) run.addArgs(&.{ "-mllvm", "-amdgpu-s-branch-bits=15" });

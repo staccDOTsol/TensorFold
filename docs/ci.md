@@ -66,11 +66,14 @@ Security properties of `.github/workflows/pr-ci-labeled.yml`:
 ## 5. gfx1151 HIP, images, releases, and the fleet index
 
 Hosted runners have no AMD GPU. `HIP gfx1151` (`.github/workflows/build-hip.yml`) compiles on
-`ubuntu-latest` and `windows-latest` for `AMDGPU_TARGETS=gfx1151` and runs CPU unit tests
+`ubuntu-latest` and `windows-latest` for `GPU_TARGETS=gfx1151` and runs CPU unit tests
 (`python -m unittest tools.backend.test_registry` and `zig build test-device`). Linux compiles inside
 `rocm/dev-ubuntu-24.04:7.2.4`, and falls back to the ROCm 7.2.4 apt repository if that pull fails.
 Windows downloads the official HIP SDK 7.2 installer
-(`AMD-Software-PRO-Edition-26.Q3-Win11-For-HIP.exe`) and runs it with `-install` (no reboot). The SDK
+(`AMD-Software-PRO-Edition-26.Q3-Win11-For-HIP.exe`) and runs it with `-install` (no reboot). llama.cpp is
+configured with `GPU_TARGETS` (it ignores `AMDGPU_TARGETS`), Ninja, and ROCm `clang` / `clang++`. The
+`Program Files` path is replaced with its 8.3 name or a `C:\rocm72` junction so clang does not split it,
+and the build fails unless `ggml-hip.dll` exists. The Zig HIP build passes `<rocm>/amdgcn/bitcode`. The SDK
 tree is cached with `actions/cache` on key `hip-sdk-7.2-<os>`, and the installer is cached on
 `hip-sdk-installer-7.2-26.Q3`. ccache (Linux) and sccache 0.21.0 (Windows) plus `actions/setup-python`
 pip caching cover the repeat builds. llama.cpp tag `b13095` is built with `GGML_HIP=ON`. Artifacts are

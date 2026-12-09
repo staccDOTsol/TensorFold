@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  AMDGPU_TARGETS: gfx1151
+  GPU_TARGETS: gfx1151
   LLAMA_TAG: b13095
   ROCM_IMAGE: rocm/dev-ubuntu-24.04:7.2.4
   HIP_SDK_VERSION: "7.2"
@@ -92,7 +92,7 @@ jobs:
               -v "$GITHUB_WORKSPACE:/src" \
               -v "${RUNNER_TEMP}/ccache:/ccache" \
               -e CCACHE_DIR=/ccache \
-              -e AMDGPU_TARGETS \
+              -e GPU_TARGETS \
               -e LLAMA_TAG \
               -e HOST_UID="$(id -u)" \
               -e HOST_GID="$(id -g)" \
@@ -101,7 +101,7 @@ jobs:
               bash tools/ci/build_hip_linux.sh
           else
             echo "rocm/dev-ubuntu image unavailable; installing ROCm 7.2 from apt"
-            sudo --preserve-env=AMDGPU_TARGETS,LLAMA_TAG \
+            sudo --preserve-env=GPU_TARGETS,LLAMA_TAG \
               env CCACHE_DIR="${RUNNER_TEMP}/ccache" HOST_UID="$(id -u)" HOST_GID="$(id -g)" \
               bash tools/ci/build_hip_linux.sh
           fi

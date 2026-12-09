@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$ROOT"
-AMDGPU_TARGETS=${AMDGPU_TARGETS:-gfx1151}
+GPU_TARGETS=${GPU_TARGETS:-${AMDGPU_TARGETS:-gfx1151}}
 LLAMA_TAG=${LLAMA_TAG:-b13095}
 export DEBIAN_FRONTEND=noninteractive
 export CCACHE_DIR=${CCACHE_DIR:-/tmp/ccache}
@@ -39,8 +39,8 @@ if ! command -v zig >/dev/null 2>&1 || [[ "$(zig version)" != "$ZIG_VERSION" ]];
   ln -sfn "/opt/zig-x86_64-linux-${ZIG_VERSION}/zig" /usr/local/bin/zig
 fi
 
-echo "hipcc $($HIPCC --version | head -n 1) arch ${AMDGPU_TARGETS}"
-zig build native-hip -Dhip=true -Dhip-arch="$AMDGPU_TARGETS" -Dhipcc="$HIPCC" -Doptimize=ReleaseFast
+echo "hipcc $($HIPCC --version | head -n 1) arch ${GPU_TARGETS}"
+zig build native-hip -Dhip=true -Dhip-arch="$GPU_TARGETS" -Dhipcc="$HIPCC" -Doptimize=ReleaseFast
 mkdir -p "$ROOT/dist/linux/tensorfold"
 cp -a "$ROOT/zig-out/native-hip/bin/." "$ROOT/dist/linux/tensorfold/"
 
@@ -49,7 +49,7 @@ rm -rf "$src"
 git clone --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp "$src"
 cmake -S "$src" -B "$src/build-hip" -G Ninja \
   -DGGML_HIP=ON \
-  -DAMDGPU_TARGETS="$AMDGPU_TARGETS" \
+  -DGPU_TARGETS="$GPU_TARGETS" \
   -DCMAKE_BUILD_TYPE=Release \
   -DGGML_NATIVE=OFF \
   -DLLAMA_CURL=OFF \
@@ -62,6 +62,8 @@ mkdir -p "$ROOT/dist/linux/llama"
 find "$src/build-hip" -type f \( -name 'libggml-hip.so' -o -name 'ggml-hip.so' -o -name 'libggml-hip.so.*' \
   -o -name 'llama-cli' -o -name 'llama-server' -o -name 'llama-quantize' -o -name 'llama-bench' \) \
   -exec cp -a {} "$ROOT/dist/linux/llama/" \;
+so=$(find "$src/build-hip" -type f \( -name 'libggml-hip.so' -o -name 'ggml-hip.so' \) -print -quit)
+test -n "$so"
 cli=$(find "$ROOT/dist/linux/llama" -type f -name llama-cli -print -quit)
 test -n "$cli"
 "$cli" --version

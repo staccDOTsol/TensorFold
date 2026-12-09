@@ -2,7 +2,8 @@
 $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 Set-Location $Root
-$Arch = if ($env:AMDGPU_TARGETS) { $env:AMDGPU_TARGETS } else { "gfx1151" }
+$Arch = if ($env:GPU_TARGETS) { $env:GPU_TARGETS } elseif ($env:AMDGPU_TARGETS) { $env:AMDGPU_TARGETS } else { "gfx1151" }
+$env:GPU_TARGETS = $Arch
 $LlamaTag = if ($env:LLAMA_TAG) { $env:LLAMA_TAG } else { "b13095" }
 $SccacheSha = "1a2b19e68170ce500784a9d252c2c63eeca37fe5649bccb6a6bc681072241a34"
 $SccacheZip = Join-Path $env:RUNNER_TEMP "sccache.zip"
@@ -20,7 +21,6 @@ New-Item -ItemType Directory -Force -Path $env:SCCACHE_DIR | Out-Null
 sccache --start-server
 $env:CMAKE_C_COMPILER_LAUNCHER = "sccache"
 $env:CMAKE_CXX_COMPILER_LAUNCHER = "sccache"
-$env:CMAKE_HIP_COMPILER_LAUNCHER = "sccache"
 
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -34,13 +34,29 @@ cmd /c "call `"$vcvars`" && set" | ForEach-Object {
 
 $hipcc = Get-ChildItem -Path "C:\Program Files\AMD" -Filter hipcc.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $hipcc) { throw "hipcc.exe not found. Install HIP SDK 7.2 first." }
-$env:HIP_PATH = Split-Path $hipcc.DirectoryName -Parent
-$env:ROCM_PATH = $env:HIP_PATH
-$env:PATH = "$($hipcc.DirectoryName);$env:PATH"
-Write-Host "HIP_PATH=$($env:HIP_PATH) arch=$Arch"
+$installed = Split-Path $hipcc.DirectoryName -Parent
+# clang splits arguments on spaces. Use the 8.3 name, or a junction when short names are off.
+$fso = New-Object -ComObject Scripting.FileSystemObject
+$short = $fso.GetFolder($installed).ShortPath
+if ($short -and $short -notmatch " ") {
+    $hip = $short
+} else {
+    $hip = "C:\rocm72"
+    if (-not (Test-Path "$hip\bin\hipcc.exe")) {
+        if (Test-Path $hip) { cmd /c "rmdir $hip" | Out-Null }
+        cmd /c "mklink /J $hip `"$installed`""
+        if ($LASTEXITCODE -ne 0) { throw "could not junction $installed to $hip" }
+    }
+}
+$env:HIP_PATH = $hip
+$env:ROCM_PATH = $hip
+$env:PATH = "$hip\bin;$env:PATH"
+$bitcode = Join-Path $hip "amdgcn\bitcode"
+if (-not (Test-Path $bitcode)) { throw "device bitcode not found at $bitcode" }
+Write-Host "HIP_PATH=$hip arch=$Arch bitcode=$bitcode"
 
 New-Item -ItemType Directory -Force -Path "$Root\dist\windows\tensorfold" | Out-Null
-zig build native-hip -Dhip=true "-Dhip-arch=$Arch" "-Dhipcc=$($hipcc.FullName)" -Doptimize=ReleaseFast
+zig build native-hip -Dhip=true "-Dhip-arch=$Arch" "-Dhipcc=$hip\bin\hipcc.exe" "-Dhip-device-lib=$bitcode" -Doptimize=ReleaseFast
 Copy-Item -Recurse -Force "$Root\zig-out\native-hip\bin\*" "$Root\dist\windows\tensorfold\"
 
 $src = Join-Path $env:RUNNER_TEMP "llama.cpp"
@@ -50,11 +66,14 @@ Push-Location $src
 cmd /c "`"$Root\scripts\windows\build-llama-cpp-hip.bat`""
 if ($LASTEXITCODE -ne 0) { throw "llama.cpp HIP build failed" }
 Pop-Location
+$dll = Get-ChildItem -Path "$src\build-hip" -Recurse -Filter ggml-hip.dll | Select-Object -First 1
+if (-not $dll) { throw "ggml-hip.dll was not produced" }
 New-Item -ItemType Directory -Force -Path "$Root\dist\windows\llama" | Out-Null
-Get-ChildItem -Path "$src\build-hip" -Recurse -Include ggml-hip.dll,llama-cli.exe,llama-server.exe,llama-quantize.exe,llama-bench.exe |
+Copy-Item $dll.FullName "$Root\dist\windows\llama\ggml-hip.dll" -Force
+Get-ChildItem -Path "$src\build-hip" -Recurse -Include llama-cli.exe,llama-server.exe,llama-quantize.exe,llama-bench.exe |
     Copy-Item -Destination "$Root\dist\windows\llama" -Force
-$cli = Get-ChildItem "$Root\dist\windows\llama\llama-cli.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $cli) { throw "llama-cli.exe was not produced" }
+if (-not (Test-Path "$Root\dist\windows\llama\ggml-hip.dll")) { throw "ggml-hip.dll was not copied" }
+$cli = Get-Item "$Root\dist\windows\llama\llama-cli.exe"
 & $cli.FullName --version
 sccache --show-stats
 zig build test-device

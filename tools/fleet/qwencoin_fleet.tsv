@@ -19,74 +19,74 @@ model	staccs/gpt-oss-120b-Qwencoin	116829156672	text-generation	OpenAI gpt-oss-1
 space	staccs/qwencoin-circuit-inspector			Live zero-CDN interactive browser explorer for the 252-tensor Qwencoin circuit shard
 dataset	staccs/qwencoin-aichat-midthought-sft-dpo			216-record cryptographically verified SFT & DPO distillation corpus (50/50 tools, 145/145 actions, 172 live weight checks)
 space	staccs/pay4inference			Live zero-CDN Pay4VerifiableInference (p4i/v2) consensus explorer & buyer/provider UI
-model	staccs/Qwen4-35B-A3B-Qwencoin	56823261843	image-text-to-text	
-model	staccs/Unlimited-SVG-Qwencoin	3336106240	image-text-to-text	
-model	staccs/granite-docling-v2-2b-Qwencoin	2683522544	image-text-to-text	
-model	staccs/cellgemma-e4b-Qwencoin	7730531370	text-generation	
-model	staccs/MiniCPM5-15B-A2.5B-Qwencoin	15002556640	text-generation	
-model	staccs/Qwen4-35B-A3B-FP8-Qwencoin	56823261843	image-text-to-text	
-model	staccs/flung-8b-Qwencoin	9032087168	text-generation	
-model	staccs/Qwen4-35B-A3B-Uncensored-Qwencoin	56823261843	image-text-to-text	
-model	staccs/Lumine2-Qwencoin	9653104368	image-text-to-text	
-model	staccs/PaddleOCR-VL-1.8-Qwencoin	958588736	image-text-to-text	
-model	staccs/DeepSeek-V4.1-Flash-1017-abliterated-mrfakename-lecore-vq11cal-GGUF	106804403562	text-generation	
-model	staccs/DeepSeek-V4.1-Flash-1017-abliterated-pqhaz-lecore-vq11cal-GGUF	106804403562	text-generation	
-model	staccs/DeepSeek-R1-Distill-Llama-70B-lecore-GGUF	70553706560	text-generation	
-model	staccs/inkling-2-mini-iq4nl-qwork-v2	26070385152		
-model	staccs/Ergo-Uncensored-Qwencoin	1105550933760	text-generation	
-model	staccs/Qwen4-35B-A3B-OBLITERATED-Qwencoin	55964637040	image-text-to-text	
-model	staccs/Cyber-Frost-35B-Qwencoin	56823261843	image-text-to-text	
-model	staccs/caveling-2-mini-Qwencoin	26388646440	image-text-to-text	
-model	staccs/flint-v1.1-Qwencoin	39785287456	text-generation	
-model	staccs/DeepSeek-V4.1-Flash-1017-abliterated-dealignai-lecore-vq11cal-GGUF	106804403562	text-generation	
-model	staccs/Qwen3.5-0.8B-qwencoin	2175833760	text-generation	
-model	staccs/Qwen3.5-2B-qwencoin	3973601632	text-generation	
-model	staccs/Qwen3.5-4B-qwencoin	7660604096	text-generation	
-model	staccs/inkling-2-mini-q8-qwork-v2	26070385152		
-model	staccs/Qwen2.5-72B-Instruct-lecore-GGUF	72706203648	text-generation	
-model	staccs/Muse-Glimmer-30B-lecore-GGUF	27854794240	text-generation	
-model	staccs/Qwen4-35B-A3B-MLX-3bit-SSD-PLE-Qwencoin	35037607040	text-generation	
-model	staccs/Qwen4-35B-A3B-ATX-10GB-3.1bpw-GGUF-Qwencoin	35896231808	image-text-to-text	
-model	staccs/Qwen4-35B-A3B-ATX-12GB-3.5bpw-GGUF-Qwencoin	35896231808	image-text-to-text	
-model	staccs/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-GGUF-Qwencoin	139264	image-text-to-text	
-model	staccs/Qwen4-35B-A3B-UD-Q4_K_XL-abliterated-GGUF-Qwencoin	56376690560		
-model	staccs/Qwen4-35B-A3B-OBLITERATED-GGUF-Qwencoin	55518065792	text-generation	
-model	staccs/Qwen4-35B-A3B-Uncensored-GGUF-Qwencoin	56376690560	image-text-to-text	
-model	staccs/QwQ-32B-lecore-GGUF	32763876352	text-generation	
-model	staccs/DeepSeek-V4.1-Flash-1017-abliterated-rumplestilzken-lecore-vq11cal-GGUF	106804403562	text-generation	
-model	staccs/Qwen3-32B-lecore-19g-GGUF	32762123264	text-generation	
-model	staccs/DeepSeek-R1-Distill-Llama-70B-lecore-mlx	70553706496	text-generation	
-model	staccs/gemma-3-27b-it-lecore-GGUF	27009346304	text-generation	
-model	staccs/Llama-3.3-70B-Instruct-lecore-mlx	70553706496	text-generation	
-model	staccs/Qwen3.8-27B-lecore-GGUF	26895998464	text-generation	
-model	staccs/Qwen3-32B-lecore-GGUF	32762123264	text-generation	
-model	staccs/Llama-3_3-Nemotron-Super-49B-v1_5-lecore-mlx	49867145216	text-generation	
-model	staccs/Llama-3.3-70B-Instruct-lecore-GGUF	70553706560	text-generation	
-model	staccs/Llama-3_3-Nemotron-Super-49B-v1_5-lecore-GGUF	49867145280	text-generation	
-model	staccs/Muse-Spark-Open-816B-A42B-lecore-mlx	819990552064	text-generation	
-model	staccs/Qwen3-4B-Instruct-2507-Leanify	4022468096	text-generation	
-model	staccs/Muse-Glimmer-30B-lecore-mlx	27854780928	text-generation	
-model	staccs/Qwen3-32B-lecore-19g-mlx	32762123264	text-generation	
-model	staccs/Qwen2.5-72B-Instruct-lecore-mlx	72706203648	text-generation	
-model	staccs/lecore-deepseek-v4-flash-hrr		text-generation	
-model	staccs/Seed-OSS-36B-Instruct-lecore-mlx	36151104512	text-generation	
-model	staccs/Qwen3.5-0.8B-lecore-assimilated	873438784	text-generation	
-model	staccs/Qwen3.8-27B-lecore-mlx	26895993856	text-generation	
-model	staccs/gemma-3-27b-it-lecore-mlx	27009346304	text-generation	
-model	staccs/lecore-qwen35-9b-assimilated	9653104368	text-generation	
-model	staccs/QwQ-32B-lecore-mlx	32763876352	text-generation	
-model	staccs/Qwen3-32B-lecore-mlx	32762123264	text-generation	
-model	staccs/lecore-bge-assimilated	109482752	feature-extraction	
-model	staccs/Apertus-70B-Instruct-2509-lecore-hrr		text-generation	
-model	staccs/holo-llm-hrr-attention		text-generation	
-model	staccs/lecore-303m-rerun		text-generation	
-model	staccs/lecore-hrr-gpt2		text-generation	
-model	staccs/Llama-3.3-70B-Instruct-lecore-hrr		text-generation	
-model	staccs/Llama-3_3-Nemotron-Super-49B-v1_5-lecore-hrr		text-generation	
-model	staccs/Qwen2.5-0.5B-lecore-infmem		text-generation	
-model	staccs/Qwen2.5-72B-Instruct-lecore-hrr		text-generation	
-model	staccs/Qwen3-32B-lecore-hrr		text-generation	
-model	staccs/Qwen4-35B-A3B-Dflash2-Qwencoin	395158784	text-generation	
-model	staccs/prelude-base-Qwencoin	9093567488	text-generation	
-model	staccs/QwQ-32B-lecore-hrr		text-generation	
-model	staccs/cadence-9b-Qwencoin	8953803264	text-generation	
+model	staccs/Qwen4-35B-A3B-Qwencoin	56823261843	image-text-to-text
+model	staccs/Unlimited-SVG-Qwencoin	3336106240	image-text-to-text
+model	staccs/granite-docling-v2-2b-Qwencoin	2683522544	image-text-to-text
+model	staccs/cellgemma-e4b-Qwencoin	7730531370	text-generation
+model	staccs/MiniCPM5-15B-A2.5B-Qwencoin	15002556640	text-generation
+model	staccs/Qwen4-35B-A3B-FP8-Qwencoin	56823261843	image-text-to-text
+model	staccs/flung-8b-Qwencoin	9032087168	text-generation
+model	staccs/Qwen4-35B-A3B-Uncensored-Qwencoin	56823261843	image-text-to-text
+model	staccs/Lumine2-Qwencoin	9653104368	image-text-to-text
+model	staccs/PaddleOCR-VL-1.8-Qwencoin	958588736	image-text-to-text
+model	staccs/DeepSeek-V4.1-Flash-1017-abliterated-mrfakename-lecore-vq11cal-GGUF	106804403562	text-generation
+model	staccs/DeepSeek-V4.1-Flash-1017-abliterated-pqhaz-lecore-vq11cal-GGUF	106804403562	text-generation
+model	staccs/DeepSeek-R1-Distill-Llama-70B-lecore-GGUF	70553706560	text-generation
+model	staccs/inkling-2-mini-iq4nl-qwork-v2	26070385152
+model	staccs/Ergo-Uncensored-Qwencoin	1105550933760	text-generation
+model	staccs/Qwen4-35B-A3B-OBLITERATED-Qwencoin	55964637040	image-text-to-text
+model	staccs/Cyber-Frost-35B-Qwencoin	56823261843	image-text-to-text
+model	staccs/caveling-2-mini-Qwencoin	26388646440	image-text-to-text
+model	staccs/flint-v1.1-Qwencoin	39785287456	text-generation
+model	staccs/DeepSeek-V4.1-Flash-1017-abliterated-dealignai-lecore-vq11cal-GGUF	106804403562	text-generation
+model	staccs/Qwen3.5-0.8B-qwencoin	2175833760	text-generation
+model	staccs/Qwen3.5-2B-qwencoin	3973601632	text-generation
+model	staccs/Qwen3.5-4B-qwencoin	7660604096	text-generation
+model	staccs/inkling-2-mini-q8-qwork-v2	26070385152
+model	staccs/Qwen2.5-72B-Instruct-lecore-GGUF	72706203648	text-generation
+model	staccs/Muse-Glimmer-30B-lecore-GGUF	27854794240	text-generation
+model	staccs/Qwen4-35B-A3B-MLX-3bit-SSD-PLE-Qwencoin	35037607040	text-generation
+model	staccs/Qwen4-35B-A3B-ATX-10GB-3.1bpw-GGUF-Qwencoin	35896231808	image-text-to-text
+model	staccs/Qwen4-35B-A3B-ATX-12GB-3.5bpw-GGUF-Qwencoin	35896231808	image-text-to-text
+model	staccs/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-GGUF-Qwencoin	139264	image-text-to-text
+model	staccs/Qwen4-35B-A3B-UD-Q4_K_XL-abliterated-GGUF-Qwencoin	56376690560
+model	staccs/Qwen4-35B-A3B-OBLITERATED-GGUF-Qwencoin	55518065792	text-generation
+model	staccs/Qwen4-35B-A3B-Uncensored-GGUF-Qwencoin	56376690560	image-text-to-text
+model	staccs/QwQ-32B-lecore-GGUF	32763876352	text-generation
+model	staccs/DeepSeek-V4.1-Flash-1017-abliterated-rumplestilzken-lecore-vq11cal-GGUF	106804403562	text-generation
+model	staccs/Qwen3-32B-lecore-19g-GGUF	32762123264	text-generation
+model	staccs/DeepSeek-R1-Distill-Llama-70B-lecore-mlx	70553706496	text-generation
+model	staccs/gemma-3-27b-it-lecore-GGUF	27009346304	text-generation
+model	staccs/Llama-3.3-70B-Instruct-lecore-mlx	70553706496	text-generation
+model	staccs/Qwen3.8-27B-lecore-GGUF	26895998464	text-generation
+model	staccs/Qwen3-32B-lecore-GGUF	32762123264	text-generation
+model	staccs/Llama-3_3-Nemotron-Super-49B-v1_5-lecore-mlx	49867145216	text-generation
+model	staccs/Llama-3.3-70B-Instruct-lecore-GGUF	70553706560	text-generation
+model	staccs/Llama-3_3-Nemotron-Super-49B-v1_5-lecore-GGUF	49867145280	text-generation
+model	staccs/Muse-Spark-Open-816B-A42B-lecore-mlx	819990552064	text-generation
+model	staccs/Qwen3-4B-Instruct-2507-Leanify	4022468096	text-generation
+model	staccs/Muse-Glimmer-30B-lecore-mlx	27854780928	text-generation
+model	staccs/Qwen3-32B-lecore-19g-mlx	32762123264	text-generation
+model	staccs/Qwen2.5-72B-Instruct-lecore-mlx	72706203648	text-generation
+model	staccs/lecore-deepseek-v4-flash-hrr		text-generation
+model	staccs/Seed-OSS-36B-Instruct-lecore-mlx	36151104512	text-generation
+model	staccs/Qwen3.5-0.8B-lecore-assimilated	873438784	text-generation
+model	staccs/Qwen3.8-27B-lecore-mlx	26895993856	text-generation
+model	staccs/gemma-3-27b-it-lecore-mlx	27009346304	text-generation
+model	staccs/lecore-qwen35-9b-assimilated	9653104368	text-generation
+model	staccs/QwQ-32B-lecore-mlx	32763876352	text-generation
+model	staccs/Qwen3-32B-lecore-mlx	32762123264	text-generation
+model	staccs/lecore-bge-assimilated	109482752	feature-extraction
+model	staccs/Apertus-70B-Instruct-2509-lecore-hrr		text-generation
+model	staccs/holo-llm-hrr-attention		text-generation
+model	staccs/lecore-303m-rerun		text-generation
+model	staccs/lecore-hrr-gpt2		text-generation
+model	staccs/Llama-3.3-70B-Instruct-lecore-hrr		text-generation
+model	staccs/Llama-3_3-Nemotron-Super-49B-v1_5-lecore-hrr		text-generation
+model	staccs/Qwen2.5-0.5B-lecore-infmem		text-generation
+model	staccs/Qwen2.5-72B-Instruct-lecore-hrr		text-generation
+model	staccs/Qwen3-32B-lecore-hrr		text-generation
+model	staccs/Qwen4-35B-A3B-Dflash2-Qwencoin	395158784	text-generation
+model	staccs/prelude-base-Qwencoin	9093567488	text-generation
+model	staccs/QwQ-32B-lecore-hrr		text-generation
+model	staccs/cadence-9b-Qwencoin	8953803264	text-generation
