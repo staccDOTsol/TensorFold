@@ -84,6 +84,7 @@ pub fn steps(b: *std.Build, host: std.Build.ResolvedTarget, cuda: *std.Build.Mod
     startup_receipt.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"startup receipt:"} })).step);
     @import("q27_profile_host.zig").steps(b, server_tests);
     b.step("test-myelin-server-host", "Myelin's flags off by default, Day-0 on its own flag and install for admin keys only").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"myelin server:"} })).step);
+    b.step("test-share-served-host", "TF_KV_SHARE's store as the server sees it: a prompt cache, message starts, salts").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"share served:"} })).step);
     b.step("test-wait-reasons-server-host", "The ledger's wait, refusal and failure labels in /metrics and /v1/load").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"wait reason ledger:"} })).step);
     b.step("test-inkling2-thinking-budget-host", "Inkling 2 CLI and request thinking budgets close thinking; no-budget tokens stay unchanged").dependOn(&b.addRunArtifact(b.addTest(.{
         .root_module = server_tests,
@@ -104,7 +105,8 @@ pub fn steps(b: *std.Build, host: std.Build.ResolvedTarget, cuda: *std.Build.Mod
     eos_policy.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"EOS policy:"} })).step);
     eos_policy.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mods.tokenizer, .filters = &.{"EOS policy:"} })).step);
     eos_policy.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = kolibri1Module(b, host, .debug, cuda, mods.core, mods.lanes), .filters = &.{"EOS policy:"} })).step);
-    b.step("test-serve-flags-host", "Serve flag parsing, the flat TOML reader and --config expansion, without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{ "--compact-at:", "--handover:", "flat TOML:", "serve --config:", "serve --variant" } })).step);
+    b.step("test-serve-flags-host", "Serve flag parsing, the flat TOML reader and --config expansion, without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{ "--compact-at:", "--clamp-max-tokens:", "--handover:", "flat TOML:", "serve --config:", "serve --variant" } })).step);
+    b.step("test-vision-image-cache-host", "Prepared images kept by model, bytes and cap within --vision-image-cache-mib").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"prepared-image cache:"} })).step);
     b.step("test-request-deadline-host", "deadline_s: the server ends a reply at its deadline with usage and ids").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"request deadline:"} })).step);
     const router = b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"serve --router:"} }));
     router.has_side_effects = true; // its children are /bin/sh processes and its fakes loopback sockets
@@ -168,6 +170,7 @@ pub fn steps(b: *std.Build, host: std.Build.ResolvedTarget, cuda: *std.Build.Mod
     const stall_state = b.step("test-lane-stall-state-host", "Stall health, admission, counters and exit decisions without listening sockets");
     stall_state.dependOn(&stall_core.step);
     stall_state.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"lane sentinel"} })).step);
+    b.step("test-open-health-host", "Open health identity and spawned-child nonce serialization without sockets").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = server_tests, .filters = &.{"the open health"} })).step);
     const server_bin = b.addTest(.{ .root_module = server_tests });
     var server_runs: [8]*std.Build.Step.Run = undefined;
     inline for (0..server_runs.len) |shard_i| {

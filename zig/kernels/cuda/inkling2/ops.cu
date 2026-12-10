@@ -65,6 +65,8 @@ struct MixRoles {
 
 extern "C" __global__ void __launch_bounds__(512) tf_ink2_mix_roles(const MixRoles r) { mixRow(r.a[blockIdx.z]); }
 
+#include "mix_reg.cuh"
+
 __device__ __forceinline__ float mixRowsEntry(const MixArgs& a, size_t row, int j, int c) {
     if (j < a.n_blocks) return bf(a.blocks[j][row * a.C + c]);
     return a.partial_bf16 ? bf(static_cast<const uint16_t*>(a.partial)[row * a.C + c])
@@ -261,6 +263,8 @@ extern "C" __global__ void __launch_bounds__(256) tf_ink2_rowdot(const uint16_t*
         static_cast<float*>(out)[row * J + j] = s;
 }
 
+#include "rowdot_small.cuh"
+
 namespace ink2o {
 
 // tf_ink2_rowdot's sums for kRows rows x kOuts outputs a warp: lane l adds columns l, l + 32, ... in order, as there.
@@ -323,7 +327,7 @@ extern "C" __global__ void __launch_bounds__(kStreamWarps * 32) tf_ink2_rowdot_s
         }
 }
 
-// Router picks per row: top-K of score + bias (ties to the lower id), weights score / sum(scores) * scale (fp32).
+// Router top-K of score + bias per row (ties to the lower id, NaN as -inf), weights score / sum(scores) x scale (fp32).
 extern "C" __global__ void __launch_bounds__(512) tf_ink2_topk(const float* __restrict__ scores, const float* __restrict__ bias,
                                                               int* __restrict__ pick, float* __restrict__ wts, int E, int K,
                                                               float scale) {
@@ -337,7 +341,8 @@ extern "C" __global__ void __launch_bounds__(512) tf_ink2_topk(const float* __re
     const int per = (E + blockDim.x - 1) / blockDim.x;
     for (int i = 0; i < per && i < 8; ++i) {
         const int e = threadIdx.x + i * blockDim.x;
-        sel[i] = e < E ? scores[row * E + e] + bias[e] : -INFINITY;
+        const float s = e < E ? scores[row * E + e] + bias[e] : -INFINITY;
+        sel[i] = s == s ? s : -INFINITY;
     }
     for (int k = 0; k < K; ++k) {
         float v = -INFINITY;

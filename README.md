@@ -35,7 +35,7 @@ lists the archive's requirements.
 
 ```sh
 sh -c 'set -e
-V=1.4.1
+V=1.4.2
 case "$(uname -m)" in
   aarch64|arm64) PLATFORM=linux-aarch64 ;;
   x86_64) PLATFORM=linux-x86_64 ;;
@@ -107,6 +107,7 @@ download models, and start and stop local servers through Model Context Protocol
 - [Installation runbook](RUNBOOK.md): macOS and CUDA installation, paired Metal serving and troubleshooting.
 - [ROCm](docs/rocm.md): Linux gfx1151 build, the 8060S memory pool, Windows HIP SDK 7.2, quantized decode.
 - [Backend interface](docs/backend.md): the registry MLX, MPS, ROCm and CPU plug into.
+- [Apple Silicon MLX and MPS](docs/apple-silicon.md): quantized mlx-lm and PyTorch MPS backends for a 36 GB Mac.
 - [Windows](docs/WINDOWS.md), [TensorFold Web](docs/web.md) and [the Mac app](app/README.md).
 - [API](docs/api.md), [Cortheon mode](docs/cortheon.md) and [known issues](docs/known-issues.md).
 - [Claude Code](docs/claude-code.md): point it at a local server, name its model, and keep its prompt prefix cacheable.
@@ -304,3 +305,15 @@ Thank you to everyone who has sent TensorFold a pull request, a measurement or a
 [@zweck](https://github.com/zweck).
 
 [docs/credits.md](docs/credits.md) names whose Python engine work each part of the native engine carries.
+
+<!-- amd-inkling2-buzz-bench:start -->
+## AMD Inkling 2 Mini: measured Buzz capacity
+
+Goose tool calls, original Vulkan versus TensorFold, and per-run settings: [AMD benchmark and all runs](https://github.com/staccDOTsol/TensorFold/blob/main/docs/receipts/amd-inkling2-buzz-benchmark.md). These are one-GPU Inkling 2 Mini results, not 594B Inkling 2 Small or a QWork benchmark.
+
+**68.08 generated tok/s** max stable TensorFold aggregate at 2 concurrent requests versus **27.53 tok/s** original-runtime max (2.47x). Radeon 8060S, same input GGUF, warm process, 4K context per slot, greedy, 384-token cap, draft off. Full tables keep rejected and failed runs.
+
+**Context sweep:** 247,560 verified prompt tokens on the controlled exact-recall workload; configured ceiling 262,144 including output. Prefill chunk 8,192 won the matched cold-prompt comparison. This is prefill batching, not multi-request decode batching. All attempts are in the report.
+
+**Matched long decode fix:** 4.9 → 39.7 decode tok/s on the same 33,804-token prompt with 8,192 prefill chunk. Both recovered the same exact marker. This is one matched run, not a claim at larger contexts.
+<!-- amd-inkling2-buzz-bench:end -->

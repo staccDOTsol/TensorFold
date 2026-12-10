@@ -119,7 +119,7 @@ pub fn main(init: std.process.Init) !void {
         var key:[96]u8=undefined;
         for(0..2)|layer|{
         const bank=if(layer==0) bank0 else d.getTensor("blk.1.ffn_exps_vq.blob") orelse return error.MissingTensor;
-        if(bank.kind!=.ds41_vq_blob)return error.BadGeometry;
+        if(bank.kind!=.vq_blob)return error.BadGeometry;
         const bank_base=d.data_offset+bank.offset;
         if(bank_base>=len)return error.Truncated;
         const gate=try readTensor(a,io,f,&d,try std.fmt.bufPrint(&key,"blk.{d}.ffn_gate_inp.weight",.{layer}),.bf16,E*W*2);

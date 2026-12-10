@@ -123,7 +123,7 @@ pub fn main(init: std.process.Init) !void {
             if(ratio>0 and 1/ratio!=0)return error.CompressedPoolAlreadyVisible;
             if(geometry.isEngram(@intCast(layer)) and layer!=1 and layer!=14)return error.EngramNotIntegrated;
         const bank=d.getTensor(try std.fmt.bufPrint(&key,"blk.{d}.ffn_exps_vq.blob",.{layer})) orelse return error.MissingTensor;
-        if(bank.kind!=.ds41_vq_blob)return error.BadGeometry;
+        if(bank.kind!=.vq_blob)return error.BadGeometry;
         const bank_base=d.data_offset+bank.offset;
         if(bank_base>=len)return error.Truncated;
         const gate=try readTensor(a,io,f,&d,try std.fmt.bufPrint(&key,"blk.{d}.ffn_gate_inp.weight",.{layer}),.bf16,E*W*2);

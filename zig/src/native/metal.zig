@@ -304,7 +304,7 @@ fn refusal(a: Allocator, o: api.Open, dense: bool) !?[]const u8 {
     const supports_v3 = !mem_ctrl.useLegacyPocket() and metal_families.supportsV3Slide(t);
     if (!learners.supports(t) and !supports_v3) if (try o.slideRefusal(a, "Macs")) |why| return why;
     if (@import("qwen27_mtp.zig").refusal(o.mtp_drafts, o.mtp_confidence, o.drafter != null, metal_families.supportsQwenMtp(t, dense))) |why| return why;
-    if (o.drafter != null and !metal_families.supportsDrafter(t, dense)) return "--drafter is supported for Qwen3.8-27B-class checkpoints (qwen3_5 with its own output head), Qwen3.5-MoE (qwen3_5_moe), GLM-5.3-Flash (glm5_next), Gemma 4 dense, Flint (DFlash2 on M5), Inkling 2 Mini (DSpark), Llama (a smaller Llama on the same tokenizer) and Ripple (its DFlash2 drafter)";
+    if (o.drafter != null and !metal_families.supportsDrafter(t, dense)) return "--drafter is supported for Qwen3.8-27B-class checkpoints (qwen3_5 with its own output head), Qwen3.5-MoE (qwen3_5_moe), GLM-5.3-Flash (glm5_next), Gemma 4 dense, Flint (DFlash2 on M5), Inkling 2 (DSpark), Llama (a smaller Llama on the same tokenizer) and Ripple (its DFlash2 drafter)";
     if (o.speed_up != null) if (metal_families.oneMacName(t, dense)) |name| return try std.fmt.allocPrint(a, "--speed-up joins two Macs for Flash Next, GLM-5.3-Flash and GLM-5.3 only: serve {s} without it", .{name});
     if (o.recall and metal_families.refusesRecall(t)) return recall_refusal;
     if (spill.refusal(o)) |why| return why;
@@ -458,12 +458,8 @@ fn openGlm(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]co
     };
     return .{ .engine = h.engine(), .close = glm.close, .ctx = h };
 }
-/// GLM-5.3 (EXLR8) needs a pair: each Mac holds half of every expert and attention head (--speed-up names its link).
+/// GLM-5.3 (EXLR8) serves on one Mac that fits it, or splits over the pair --speed-up names (rank 0 serves).
 fn openGlmDsa(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]const u8) !?api.Opened {
-    const settings = o.speed_up orelse {
-        problem.* = "GLM-5.3 (EXLR8) runs on two Macs: start both with --speed-up and each Mac's link settings (rank 0 serves)";
-        return null;
-    };
     const window: i64 = o.context orelse 16384;
     if (window <= 0 or window > 262144) {
         problem.* = try std.fmt.allocPrint(a, "--context {d} is outside 1 to 262,144 tokens for GLM-5.3 (EXLR8)", .{window});
@@ -474,7 +470,16 @@ fn openGlmDsa(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[
     if (platform.c.sysctlbyname("hw.memsize", &ram, &len, null, 0) != 0) return error.NoRamSize;
     const pool = mtl.objc.Pool.push();
     defer pool.pop();
-    const h = glm_dsa.open(gpa, io, o.dir, @intCast(window), settings, @max(1, @min(o.lanes, 16)), ram / 100 * 66, o.prompt_cache_gib, o.decode_share) catch |e| {
+    const limit = if (o.speed_up) |_| ram / 100 * 66 else blk: {
+        const text: ?[]const u8 = if (platform.c.getenv("GLM_LOAD_LIMIT_GB")) |v| std.mem.span(v) else null;
+        const l = tf.glm.load_plan.limitFor(ram, ram, text) catch {
+            problem.* = "GLM_LOAD_LIMIT_GB is not a load limit: give a number of GB above 0, or unset it for 70% of RAM";
+            return null;
+        };
+        if (l.bytes > l.default) std.log.warn("glm_dsa: GLM_LOAD_LIMIT_GB lets this Mac load {d:.1} GB, past the default {d:.1} GB (70% of RAM): a load that wires most of the RAM can stall macOS until its watchdog restarts the Mac, so run nothing else large beside it", .{ @as(f64, @floatFromInt(l.bytes)) / 1e9, @as(f64, @floatFromInt(l.default)) / 1e9 });
+        break :blk l.bytes;
+    };
+    const h = glm_dsa.open(gpa, io, o.dir, @intCast(window), o.speed_up, @max(1, @min(o.lanes, 16)), limit, o.prompt_cache_gib, o.decode_share) catch |e| {
         problem.* = if (linkProblem(e)) |link| try std.fmt.allocPrint(a, "the native GLM-5.3 (EXLR8) engine cannot load {s}: {s}", .{ o.dir, link }) else try std.fmt.allocPrint(a, "the native GLM-5.3 (EXLR8) engine cannot load {s} ({s})", .{ o.dir, @errorName(e) });
         return null;
     };

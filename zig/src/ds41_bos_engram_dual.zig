@@ -27,7 +27,7 @@ fn tensor(d:*const g.Document,name:[]const u8,kind:g.TensorKind,shape:[]const u6
 fn scalar(b:[]const u8,k:usize)f32{return @bitCast(std.mem.readInt(u32,b[k*4..][0..4],.little));}
 pub fn apply(f:std.Io.File,io:std.Io,a:std.mem.Allocator,d:*const g.Document,layer:usize,x:*[4][H]f32)!void {
     const rows=try data.bos(initPaths(),io,a,layer); var name:[80]u8=undefined;
-    const w=try tensor(d,try std.fmt.bufPrint(&name,"blk.{d}.engram_wkv.weight",.{layer}),.ds41_fp8_32x32,&.{I,O});
+    const w=try tensor(d,try std.fmt.bufPrint(&name,"blk.{d}.engram_wkv.weight",.{layer}),.fp8_byte,&.{I,O});
     const q=try tensor(d,try std.fmt.bufPrint(&name,"blk.{d}.engram_q.weight",.{layer}),.f32,&.{H,4});
     const k=try tensor(d,try std.fmt.bufPrint(&name,"blk.{d}.engram_k.weight",.{layer}),.f32,&.{H,4});
     if(w.len!=I*O+(I/32)*(O/32)) return error.Size;

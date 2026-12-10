@@ -4,11 +4,18 @@ const api = @import("engine_api");
 
 /// Rules and copies from the family's decls, which Metal's TF_KV_SHARE store reads too (snap_rules.zig).
 const snap_rules = @import("snap_rules.zig");
-pub const cacheRules = snap_rules.cacheRules;
 pub const Snaps = snap_rules.Snaps;
 
-/// The family's own wait before a warm pass's first chunk (0: it declares none).
+/// Any row, the head one token on (Nemotron's); respects `request_starts_warm_quiet` when opted in.
+pub fn cacheRules(comptime F: type) api.prompt_cache.Rules {
+    var rules = snap_rules.cacheRules(F);
+    if (warmQuiet(F) > 0) rules.warm = .waits;
+    return rules;
+}
+
+/// The family's own wait before a warm pass's first chunk (0: none); `request_starts_warm_quiet` only when opted in.
 pub fn warmQuiet(comptime F: type) u64 {
+    if (@hasDecl(F, "request_starts_warm_quiet")) return if (requestStep(F) > 0) F.request_starts_warm_quiet else 0;
     return if (@hasDecl(F, "warm_quiet")) F.warm_quiet else 0;
 }
 
@@ -24,31 +31,22 @@ pub fn passRules(comptime F: type, prompt_rows: u32) api.prompt_cache.Rules {
     return rules;
 }
 
-// A chunk-invariant family's rows do not depend on where a pass cuts, so it keeps message starts by default.
-fn snapInvariant(comptime F: type) bool {
-    return @hasDecl(F, "snap_cut_invariant") and F.snap_cut_invariant;
+/// Final native-store rules: only a family's opt-in cross-rank request-start implementation warms across TP.
+pub fn storeRules(comptime F: type, tp: u32, prompt_rows: u32) api.prompt_cache.Rules {
+    var rules = passRules(F, prompt_rows);
+    if (tp != 1 and !@hasDecl(F, "request_starts_warm_quiet")) rules.warm = .off;
+    return rules;
 }
 
-/// Request-start spacing: invariant families use their grid; other families retain their opt-in switch.
-pub fn requestStep(comptime F: type) u32 {
-    if (snapInvariant(F)) return if (@hasDecl(F, "snap_grid")) F.snap_grid else F.prompt_rows;
-    if (!@hasDecl(F, "request_starts_switch")) return 0; // each family names its own opt-in, so it turns on alone
-    return requestStepFor(F, @import("profile").lookup(F.request_starts_switch));
-}
+const snapInvariant = snap_rules.snapInvariant;
+pub const requestStep = snap_rules.requestStep;
+pub const requestStepFor = snap_rules.requestStepFor;
 
 /// An invariant family keeps every message start (1); an opted-in family keeps each or its `request_min_chunk` apart.
 pub fn requestMinimum(comptime F: type) u32 {
     if (snapInvariant(F)) return 1;
     if (requestStep(F) == 0) return 256;
     return if (@hasDecl(F, "request_min_chunk")) F.request_min_chunk else 1;
-}
-
-/// Only exact 1 turns message starts on; the family's `request_starts_default_on` cannot.
-pub fn requestStepFor(comptime F: type, value: ?[]const u8) u32 {
-    if (value) |v| {
-        if (!std.mem.eql(u8, v, "1")) return 0;
-    } else if (!@hasDecl(F, "request_starts_default_on") or !F.request_starts_default_on) return 0;
-    return if (@hasDecl(F, "request_starts") and F.request_starts) F.snap_grid else 0;
 }
 
 /// The cache's bytes less what the family sets aside for its states (`snap_ready`, as Nemotron's spare buffers).

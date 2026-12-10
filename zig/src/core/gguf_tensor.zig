@@ -16,14 +16,23 @@ pub const Kind = enum(u32) {
     q5_k = 13,
     q6_k = 14,
     q8_k = 15,
+    iq2_xxs = 16,
+    iq2_xs = 17,
+    iq3_xxs = 18,
+    iq4_nl = 20,
+    iq3_s = 21,
+    iq4_xs = 23,
     i8 = 24,
     i16 = 25,
     i32 = 26,
     i64 = 27,
     f64 = 28,
     bf16 = 30,
-    ds41_vq_blob = 42,
-    ds41_fp8_32x32 = 44,
+    mxfp4 = 39,
+    /// Lecore DQVL expert blob. One value is one stored byte; the container, not a ggml block, is the layout.
+    vq_blob = 42,
+    /// ggml type 44. Treated as one byte per value until a file shows it is FP8.
+    fp8_byte = 44,
 
     pub fn block(k: Kind) struct { values: usize, bytes: usize } {
         return switch (k) {
@@ -43,8 +52,14 @@ pub const Kind = enum(u32) {
             .q5_k => .{ .values = 256, .bytes = 176 },
             .q6_k => .{ .values = 256, .bytes = 210 },
             .q8_k => .{ .values = 256, .bytes = 292 },
-            .ds41_vq_blob => .{ .values = 1, .bytes = 1 },
-            .ds41_fp8_32x32 => .{ .values = 1024, .bytes = 1025 },
+            .iq2_xxs => .{ .values = 256, .bytes = 66 },
+            .iq2_xs => .{ .values = 256, .bytes = 74 },
+            .iq3_xxs => .{ .values = 256, .bytes = 98 },
+            .iq3_s => .{ .values = 256, .bytes = 110 },
+            .iq4_nl => .{ .values = 32, .bytes = 18 },
+            .iq4_xs => .{ .values = 256, .bytes = 136 },
+            .mxfp4 => .{ .values = 32, .bytes = 17 },
+            .vq_blob, .fp8_byte => .{ .values = 1, .bytes = 1 },
         };
     }
 };
@@ -63,7 +78,6 @@ pub const Tensor = struct {
         if (t.rank != 2 or index >= t.shape[1] or t.bytes.len != t.len) return error.InvalidTensorRow;
         const width = std.math.cast(usize, t.shape[0]) orelse return error.InvalidTensorRow;
         const rows = std.math.cast(usize, t.shape[1]) orelse return error.InvalidTensorRow;
-        if (t.kind == .ds41_fp8_32x32 or t.kind == .ds41_vq_blob) return error.InvalidTensorRow;
         const layout = t.kind.block();
         if (width == 0 or width % layout.values != 0) return error.InvalidTensorRow;
         const stride = std.math.mul(usize, width / layout.values, layout.bytes) catch return error.InvalidTensorRow;
@@ -80,10 +94,6 @@ pub const Tensor = struct {
     }
 
     pub fn read(c: *meta.Cursor) !Tensor {
-        return readFlavor(c, false);
-    }
-
-    pub fn readFlavor(c: *meta.Cursor, ds41: bool) !Tensor {
         const name = try c.string();
         if (name.len == 0 or std.mem.indexOfScalar(u8, name, 0) != null) return error.InvalidTensorName;
         const rank = try c.int(u32);
@@ -100,15 +110,8 @@ pub const Tensor = struct {
             if (c.unsupported) |problem| problem.* = .{ .name = name, .kind = kind };
             return error.UnsupportedTensorType;
         };
-        if (!ds41 and (out.kind == .ds41_vq_blob or out.kind == .ds41_fp8_32x32)) {
-            if (c.unsupported) |problem| problem.* = .{ .name = name, .kind = kind };
-            return error.UnsupportedTensorType;
-        }
-        if (out.kind == .ds41_vq_blob and rank != 1) return error.InvalidBlockShape;
-        if (out.kind == .ds41_fp8_32x32 and
-            (rank != 2 or out.shape[0] % 32 != 0 or out.shape[1] % 32 != 0)) return error.InvalidBlockShape;
         const layout = out.kind.block();
-        if (out.kind != .ds41_fp8_32x32 and out.shape[0] % layout.values != 0) return error.InvalidBlockShape;
+        if (out.shape[0] % layout.values != 0) return error.InvalidBlockShape;
         const bytes = std.math.mul(u64, n / layout.values, layout.bytes) catch return error.TensorShapeOverflow;
         out.len = std.math.cast(usize, bytes) orelse return error.TensorShapeOverflow;
         out.offset = std.math.cast(usize, try c.int(u64)) orelse return error.TensorOffsetOverflow;

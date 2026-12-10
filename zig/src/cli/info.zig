@@ -59,6 +59,11 @@ pub fn runStart(a: Allocator, io: std.Io, out: *std.Io.Writer, env: ?*const std.
         try out.print("{s} is neither a directory nor a Hugging Face repo id (owner/name[@revision])\n", .{model});
         return 1;
     };
+    {
+        const circuit = try @import("circuit_manifest.zig").load(a, io, dir);
+        defer circuit.deinit(a);
+        try out.print("circuits: {s} ({s})\n", .{ circuit.name(), circuit.reason });
+    }
     if (try pipelineInfo(a, io, out, model, dir)) |code| return code;
     var fitq_why: core.fitq.Why = .{};
     var fitq_model = core.fitq.folder.detectModel(a, io, dir, .{ .why = &fitq_why }) catch |e| {
@@ -125,6 +130,7 @@ pub fn runStart(a: Allocator, io: std.Io, out: *std.Io.Writer, env: ?*const std.
     } else {
         try out.print("format: full precision\n", .{});
     }
+    try @import("info_row_signs.zig").report(io, out, dir);
     if (hub.configInt(a, io, dir, "max_position_embeddings")) |context| {
         try out.print("context: {d}\n", .{context});
     }

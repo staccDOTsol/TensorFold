@@ -21,6 +21,9 @@ fn with(comptime field: []const u8, value: anytype) api.Open {
 test "inkling2 hip refusals: the family reads Inkling 2 Mini's model_type" {
     try t.expectEqualStrings("inkling2_loop", F.model_type);
     try t.expect(fam.reads(F, "inkling2_loop") and !fam.reads(F, "inkling2"));
+    var nvfp4 = false;
+    for (F.formats) |fmt| nvfp4 = nvfp4 or std.mem.eql(u8, fmt, "modelopt-nvfp4");
+    try t.expect(nvfp4);
 }
 
 test "inkling2 hip refusals: --tp above one rank" {

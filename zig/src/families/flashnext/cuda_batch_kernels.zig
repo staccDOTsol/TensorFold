@@ -54,6 +54,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
             fact_rows: usize = 64, // TF_FLASHNEXT_FACT_ROWS (maxInt: never)
             readout_fused: bool = true, // TF_FLASHNEXT_READOUT_FUSED
             tfq3_mma: bool = false, // TF_FLASHNEXT_TFQ3_MMA
+            tfq5_mma: bool = false, // TF_FLASHNEXT_TFQ5_MMA
 
             pub fn resolve() Forms {
                 return .{
@@ -66,6 +67,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
                     .fact_rows = @import("cuda_nvfp4_tile.zig").factRows(),
                     .readout_fused = @import("readout_fused.zig").on(),
                     .tfq3_mma = @import("sys").environment.read(bool, "TF_FLASHNEXT_TFQ3_MMA", false) catch false,
+                    .tfq5_mma = @import("sys").environment.read(bool, "TF_FLASHNEXT_TFQ5_MMA", false) catch false,
                 };
             }
 
@@ -114,6 +116,10 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
             tfq3_mma: ?cuda.tfq3.moe_mma.Kernels = null,
             /// TFQ5 routed experts (1.5..5.0 bpw Gaussian Trellis) when serving a TFQ5 checkpoint.
             tfq5: ?cuda.tfq5.Kernels = null,
+            /// EXL3 routed experts (1..8 bpw trellis) when serving an EXL3 checkpoint.
+            exl3: ?cuda.exl3_experts.Experts = null,
+            /// TFQ5 routed experts grouped by expert for passes over cuda.tfq5_prompt.max_pair_rows rows.
+            tfq5_grouped: ?cuda.tfq5_prompt.Grouped = null,
             expert_tile: ?cuda.experts_tile.Tile = null,
             /// The DeltaNet kernels for the whole layer's heads and for a rank's half under the head split (gdnSet).
             gdn: Gdn,
@@ -136,6 +142,8 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
             /// Each sparse row's top blocks (attention._select / _select_tiles), native.
             select: cuda.Function,
             select_lanes: cuda.Function,
+            /// fn_qsa_select over a cluster of CTAs a row (sm_90 on): a few long rows, the same ids.
+            select_cl: ?cuda.Function,
 
             pub fn load(d: *const cuda.Driver) !Kernels {
                 if (!cuda.kernels.available) return error.BuiltWithoutKernels;
@@ -146,7 +154,9 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
                 k.tfq3 = null;
                 k.tfq3_mma = null;
                 k.tfq5 = null;
+                k.exl3 = null;
                 k.pdl = try @import("cuda_pdl.zig").read(d);
+                k.tfq5_grouped = null;
                 k.expert_tile = null;
                 k.qmm = try cuda.Module.load(d, cuda.kernels.qmm);
                 errdefer k.qmm.unload();
@@ -158,7 +168,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
                 errdefer k.batch.unload();
                 k.lane = try k.qmm.function(cubin_qmm);
                 try k.lane.allowDynamicShared(qmm_smem);
-                k.tiles = try tk.TileKernels.load(d);
+                k.tiles = try tk.TileKernels.load(d, flashnext_geom.isQwen4Moe(S));
                 errdefer k.tiles.unload();
                 k.router = try cuda.grouped.Router.resolve(k.experts);
                 k.moe = try cuda.experts.RowsExperts.resolve(k.rows);
@@ -192,6 +202,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
                 k.shift = try k.batch.function("fn_shift_window");
                 k.select = try k.batch.function("fn_qsa_select");
                 k.select_lanes = try k.batch.function("fn_qsa_select_lanes");
+                k.select_cl = if (try d.currentCapability() >= 90) try k.batch.function("fn_qsa_select_cl") else null;
                 k.gdn = try Gdn.load(k.batch, "");
                 k.gdn_h8 = try Gdn.load(k.batch, "_h8");
                 k.front_log = try k.batch.function("fn_gdn_front_log");
@@ -252,11 +263,19 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
                     var tk5 = try cuda.tfq5.Kernels.load(d);
                     errdefer tk5.unload();
                     try tk5.reserveMoe(64 * 10 * 640);
+                    k.tfq5_grouped = try cuda.tfq5_prompt.Grouped.init(tk5.mod);
                     k.tfq5 = tk5;
                 }
             }
 
+            pub fn loadExl3(k: *Kernels, d: *const cuda.Driver) !void {
+                if (k.exl3 == null) {
+                    k.exl3 = try cuda.exl3_experts.Experts.load(d);
+                }
+            }
+
             pub fn deinit(k: *Kernels) void {
+                if (k.exl3) |*e| e.unload();
                 if (k.tfq5) |*t| t.unload();
                 if (k.tfq3) |*t| t.unload();
                 if (k.expert_tile) |*tile| tile.unload();

@@ -9,6 +9,10 @@ pub const profile = @import("profile");
 pub const safetensors = @import("safetensors.zig");
 pub const jacobian_lens = @import("jacobian_lens.zig");
 pub const gguf = @import("gguf.zig");
+pub const gguf_admit = @import("gguf_admit.zig");
+pub const lecore_vq = @import("lecore_vq.zig");
+pub const qwen35_gguf = @import("qwen35_gguf.zig");
+pub const gguf_tok = @import("gguf_tok.zig");
 pub const fitq = @import("fitq.zig");
 pub const npy = @import("npy.zig");
 pub const exl3_format = @import("exl3_format.zig");
@@ -109,9 +113,11 @@ pub const kv_pool = @import("kv_pool.zig");
 pub const kv_prompts = @import("kv_prompts.zig");
 pub const state_walk = @import("state_walk.zig");
 pub const resource_limits = @import("resource_limits");
+pub const scale_pairs = @import("scale_pairs.zig");
 
 test {
     _ = sparse_index;
+    _ = scale_pairs;
     _ = sparse_topology;
     _ = nvfp4_store;
     _ = nvfp4_round;

@@ -35,6 +35,8 @@ pub fn selectHoldRows(d: *draft.Draft, ctx: *draft.Ctx, it: dr.Hold, row_count: 
 }
 
 fn selectHoldRowsBlock(d: *draft.Draft, ctx: *draft.Ctx, it: dr.Hold, row_count: usize, logical_block: usize) !void {
+    const attribution = if (comptime @import("profile").round_attribution.enabled) @import("cuda").round_attribution.scope(.proposal_select) else {};
+    defer if (comptime @import("profile").round_attribution.enabled) attribution.end();
     ctx.grown = 0;
     // a sampled hold's candidates ranked as its target draw ranks them (its seed, each draft's position)
     d.drawn = .{ .sampling = it.sampling, .position = it.position };

@@ -39,7 +39,7 @@ pub fn options(b: *std.Build) Options {
         .hipcc = b.option([]const u8, "hipcc", "HIP compiler for model-free tests"),
         .hip_include = b.option([]const u8, "hip-include", "HIP header directory"),
         .hip_arch = b.option([]const u8, "hip-arch", "Exact GPU architecture for the probe code object"),
-        .device_lib = b.option([]const u8, "hip-device-lib", "ROCm device bitcode directory (default <rocm>/lib/llvm/amdgcn/bitcode; Arch: <rocm>/amdgcn/bitcode)"),
+        .device_lib = b.option([]const u8, "hip-device-lib", "ROCm device bitcode directory (default <rocm>/lib/llvm/amdgcn/bitcode, else <rocm>/amdgcn/bitcode)"),
         .relax_branches = b.option(bool, "hip-relax-branches", "Relax gfx1100 branches earlier (-amdgpu-s-branch-bits=15), for clang 21 (#1521)") orelse false,
         .prefill_negative = b.option(bool, "prefill-negative", "Plant the original zero-weight times infinity failure") orelse false,
     };
@@ -334,6 +334,7 @@ pub fn engineModules(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
         .link_libc = true,
         .imports = &.{
             .{ .name = "hip", .module = hip },
+            .{ .name = "core", .module = core },
             .{ .name = "lanes", .module = lanes },
             .{ .name = "engine_api", .module = api },
         },
@@ -406,6 +407,19 @@ pub fn engineModules(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
         .link_libc = true,
         .imports = &.{ .{ .name = "hip", .module = hip }, .{ .name = "core", .module = core }, .{ .name = "lanes", .module = lanes }, .{ .name = "engine_api", .module = api }, .{ .name = "hip_serve", .module = serve } },
     });
+    const inkling = b.createModule(.{
+        .root_source_file = b.path("zig/src/families/inkling2/hip_open.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "hip", .module = hip },
+            .{ .name = "core", .module = core },
+            .{ .name = "lanes", .module = lanes },
+            .{ .name = "engine_api", .module = api },
+            .{ .name = "hip_serve", .module = serve },
+        },
+    });
     const native = b.createModule(.{
         .root_source_file = b.path("zig/src/native/hip.zig"),
         .target = target,
@@ -413,6 +427,7 @@ pub fn engineModules(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
         .link_libc = true,
         .imports = &.{
             .{ .name = "hip", .module = hip },
+            .{ .name = "core", .module = core },
             .{ .name = "engine_api", .module = api },
             .{ .name = "lanes", .module = lanes },
             .{ .name = "qwen3_5", .module = family },
@@ -424,6 +439,7 @@ pub fn engineModules(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
             .{ .name = "dots_mocr", .module = dots },
             .{ .name = "nemotron_parse", .module = parse },
             .{ .name = "lighton_ocr", .module = lighton },
+            .{ .name = "inkling2_hip", .module = inkling },
         },
     });
     return .{
@@ -490,6 +506,20 @@ pub fn kernelObjects(b: *std.Build, hipcc: []const u8, hipcc_resolved: []const u
     }
     return b.createModule(.{ .root_source_file = files.add("kernels.zig", b.fmt("pub const arch = \"{s}\";\n{s}pub const images = [_][]align(8) const u8{{ {s}}};\n", .{ arch, decls, refs })) });
 }
+/// Quote a ROCm path that contains a space so hipcc.bat's command line does not split it.
+fn hipPathArg(b: *std.Build, flag: []const u8, path: []const u8) []const u8 {
+    if (std.mem.indexOfScalar(u8, path, ' ') == null) return b.fmt("{s}={s}", .{ flag, path });
+    return b.fmt("{s}=\"{s}\"", .{ flag, path });
+}
+
+/// `<rocm>/lib/llvm/amdgcn/bitcode`, or the Windows SDK's `<rocm>/amdgcn/bitcode` when that tree is absent.
+fn deviceBitcode(b: *std.Build, root: []const u8) []const u8 {
+    const llvm = b.fmt("{s}/lib/llvm/amdgcn/bitcode", .{root});
+    const win = b.fmt("{s}/amdgcn/bitcode", .{root});
+    if (!std.fs.path.isAbsolute(llvm)) return llvm;
+    if (std.Io.Dir.accessAbsolute(b.graph.io, llvm, .{})) |_| return llvm else |_| return win;
+}
+
 /// The HIP compiler as the build found it, the device bitcode it links, and whether gfx1100 relaxes branches earlier.
 pub const Hipcc = struct { name: []const u8, resolved: []const u8, device_lib: ?[]const u8, relax_branches: bool = false };
 /// The groups' code objects for `arch` in one directory, group0.hsaco onward.
@@ -522,8 +552,8 @@ fn compileSource(b: *std.Build, cc: Hipcc, arch: []const u8, source: LazyPath, o
     run.addArg(b.fmt("-DTF_SDOT8={d}", .{@intFromBool(c.sdot8)}));
     run.addArg(b.fmt("-DTF_MATRIX={d}", .{@intFromBool(c.matrix != .none)}));
     run.addArg(b.fmt("-DTF_DOT2_SIGNED_ZERO={d}", .{@intFromBool(c.dot2_signed_zero)}));
-    run.addArg(b.fmt("--rocm-path={s}", .{root}));
-    run.addArg(b.fmt("--rocm-device-lib-path={s}", .{cc.device_lib orelse b.fmt("{s}/lib/llvm/amdgcn/bitcode", .{root})}));
+    run.addArg(hipPathArg(b, "--rocm-path", root));
+    run.addArg(hipPathArg(b, "--rocm-device-lib-path", cc.device_lib orelse deviceBitcode(b, root)));
     run.addArg(b.fmt("--offload-arch={s}", .{arch}));
     // clang 21 leaves a branch of affine_dot2_stream_relu2_pair<Dot, 6, 1, 8> past simm16 on gfx1100 (#1521)
     if (cc.relax_branches and std.mem.eql(u8, arch, "gfx1100")) run.addArgs(&.{ "-mllvm", "-amdgpu-s-branch-bits=15" });

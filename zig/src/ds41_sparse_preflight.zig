@@ -52,7 +52,7 @@ pub fn main(init: std.process.Init) !void {
     for (0..num_layers) |layer| {
         var key: [96]u8 = undefined;
         const bank = d.getTensor(try std.fmt.bufPrint(&key, "blk.{d}.ffn_exps_vq.blob", .{layer})) orelse return error.MissingExpertBank;
-        if (bank.kind != .ds41_vq_blob) return error.UnexpectedTensorKind;
+        if (bank.kind != .vq_blob) return error.UnexpectedTensorKind;
         const offset = d.data_offset + bank.offset;
         try readExact(f, io, &h, offset);
         // Every layer tests beginning, end and rotating interior routes. The

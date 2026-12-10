@@ -266,7 +266,7 @@ fn loadLayer(a: std.mem.Allocator, f: std.Io.File, io: std.Io, d: *const g.Docum
     const sdt = try tensor(d, try layerNames(&key, l, "ffn_down_shexp.weight"), .q4_k, &.{ MID, H }, H * (MID / BB * NB));
     const gatet = try tensor(d, try layerNames(&key, l, "ffn_gate_inp.weight"), .bf16, &.{ E, H }, E * H * 2);
     const bank = d.getTensor(try layerNames(&key, l, "ffn_exps_vq.blob")) orelse return error.MissingTensor;
-    if (bank.kind != .ds41_vq_blob) return error.BadTensorGeometry;
+    if (bank.kind != .vq_blob) return error.BadTensorGeometry;
 
     const an = try tensor(d, try layerNames(&key, l, "attn_norm.weight"), .f32, &.{H}, H * 4);
     const qn = try tensor(d, try layerNames(&key, l, "attn_q_a_norm.weight"), .f32, &.{Q}, Q * 4);

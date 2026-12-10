@@ -69,6 +69,7 @@ const linux_compile = [_][]const u8{
 };
 
 const linux_deepseek = [_][]const u8{
+    "test-deepseek-v41-tail",
     "test-dsv41-device-host",
     "test-dsv41-exl3-experts-host",
     "test-dsv41-forward",
@@ -188,6 +189,7 @@ const linux_host = [_][]const u8{
     "test-gemma4-owners-host",
     "test-gemma4-prompt-head-host",
     "test-glm-dflash-host",
+    "test-glm-dflash-round-host",
     "test-glm-gather-cases",
     "test-glm-gathers",
     "test-glm-logprobs-host",
@@ -325,6 +327,7 @@ const macos_adapters = [_][]const u8{
 const macos_native = [_][]const u8{"test-native"};
 
 const macos_deepseek = [_][]const u8{
+    "test-deepseek-v41-tail",
     "test-dsv41-device-host",
     "test-dsv41-draft",
     "test-dsv41-forward",

@@ -71,7 +71,7 @@ pub fn main(init: std.process.Init) !void {
     const scale: f32 = @floatCast(try (d.get("deepseek4.expert_weights_scale") orelse return error.MissingTensor).float());
     if (scale != 1.5) return error.BadGeometry;
     const bank = d.getTensor("blk.0.ffn_exps_vq.blob") orelse return error.MissingTensor;
-    if (bank.kind != .ds41_vq_blob) return error.BadGeometry;
+    if (bank.kind != .vq_blob) return error.BadGeometry;
     const bank_base = d.data_offset + bank.offset;
     if (bank_base >= len) return error.TruncatedInput;
     const gate = try readTensor(a, io, f, &d, "blk.0.ffn_gate_inp.weight", .bf16, E * W * 2);

@@ -23,8 +23,8 @@ pub fn main(init: std.process.Init) !void {
     var banks: usize = 0;
     var engrams: usize = 0;
     for (d.tensors) |t| switch (t.kind) {
-        .ds41_vq_blob => banks += 1,
-        .ds41_fp8_32x32 => engrams += 1,
+        .vq_blob => banks += 1,
+        .fp8_byte => engrams += 1,
         else => {},
     };
     if (banks != 43 or engrams != 2) return error.UnexpectedModel;
@@ -34,7 +34,7 @@ pub fn main(init: std.process.Init) !void {
         const bias = d.getTensor(try std.fmt.bufPrint(&key, "blk.{d}.exp_probs_b.bias", .{i})) orelse return error.MissingBias;
         const expert = d.getTensor(try std.fmt.bufPrint(&key, "blk.{d}.ffn_exps_vq.blob", .{i})) orelse return error.MissingExpertBank;
         if (gate.kind != .bf16 or gate.rank != 2 or gate.shape[0] != 5120 or gate.shape[1] != 384 or
-            bias.kind != .f32 or bias.rank != 1 or bias.shape[0] != 384 or expert.kind != .ds41_vq_blob)
+            bias.kind != .f32 or bias.rank != 1 or bias.shape[0] != 384 or expert.kind != .vq_blob)
             return error.UnexpectedLayer;
     }
     const expert = d.getTensor("blk.0.ffn_exps_vq.blob") orelse return error.MissingExpertBank;
