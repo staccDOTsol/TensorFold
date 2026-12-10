@@ -143,8 +143,8 @@ const LayerW = struct {
     sd: Buffer,
     gate: Buffer,
     an: []u8,
-    qn: []u8,
-    kn: []u8,
+    qn_dev: Buffer,
+    kn_dev: Buffer,
     fnr: []u8,
     sinks: []u8,
     hc_a: []u8,
@@ -267,6 +267,9 @@ const Gpu = struct {
     swa: Function,
     eng_proj: Function,
     rms: Function,
+    /// The fused routed-expert gather as a raw handle (8 bytes keeps the by-value Gpu return
+    /// small), null when the serve-kernels .co predates it.
+    expert6: usize, // 0 = absent
 
     fn init(alloc: std.mem.Allocator, io: std.Io, dll: []const u8, seq_co: []const u8, swa_co: []const u8, q4_co: []const u8, kern_co: []const u8) !Gpu {
         var r = try hip.Runtime.openPath(dll);
@@ -302,6 +305,12 @@ const Gpu = struct {
         defer alloc.free(kernc);
         const kern = try Module.load(&r, kernc);
         std.debug.print("hl: serve kernels ok\n", .{});
+        // Optional: a serve-kernels .co built before the fused expert kernel keeps the 18-launch path.
+        const expert6: usize = blk: {
+            const f = kern.function("tf_ds41_expert_gather6") catch break :blk 0;
+            break :blk @intFromPtr(f.handle.?);
+        };
+        if (expert6 == 0) std.debug.print("hl: serve kernels without tf_ds41_expert_gather6\n", .{});
         return .{
             .r = r,
             .ctx = ctx,
@@ -315,6 +324,7 @@ const Gpu = struct {
             .swa = try smod.function("tf_dsv41_swa_dense_f32"),
             .eng_proj = try kern.function("tf_ds41_engram_project"),
             .rms = try kern.function("tf_ds41_rms_norm_f32"),
+            .expert6 = expert6,
         };
     }
 };
@@ -327,6 +337,9 @@ const Scratch = struct {
     dr: Buffer,
     dc: Buffer,
     dst: Buffer,
+    drow: Buffer,
+    dnq: Buffer,
+    dkv: Buffer,
     dring: [40]Buffer,
 };
 var g_scr: ?Scratch = null;
@@ -347,6 +360,40 @@ fn launchQ4At(gp: *Gpu, waddr: u64, x: []const f32, y: []f32) !void {
 }
 fn launchQ4(gp: *Gpu, w: Buffer, x: []const f32, y: []f32) !void {
     try launchQ4At(gp, w.base(), x, y);
+}
+
+/// Enqueues one q4 matvec that reads its `k` inputs at `xdev` and writes `n` outputs at `ydev`:
+/// nothing is uploaded or downloaded and the stream is left running for the caller to synchronize.
+fn enqueueQ4Dev(gp: *Gpu, waddr: u64, xdev: u64, k: usize, ydev: u64, n: usize) !void {
+    var args: gpu.Args = .{};
+    try args.add(waddr);
+    try args.add(xdev);
+    try args.add(ydev);
+    try args.add(@as(u32, @intCast(k)));
+    try args.add(@as(u32, @intCast(n)));
+    try gpu.launch(gp.q4, .{ .grid = .{ .x = @intCast((n + 7) / 8) }, .block = .{ .x = 256 } }, gp.s, &args);
+}
+
+/// launchQ4At with its input already on the device: the upload is skipped, only the product comes back.
+fn launchQ4Dev(gp: *Gpu, waddr: u64, xdev: u64, k: usize, y: []f32) !void {
+    try enqueueQ4Dev(gp, waddr, xdev, k, g_scr.?.dy.base(), y.len);
+    try gp.s.synchronize();
+    try g_scr.?.dy.download(0, std.mem.sliceAsBytes(y));
+}
+
+/// RMS norm of one row of `n` floats at `xdev`, as norm() computes it: the kernel sums squares in f64
+/// in one block and bf16-rounds each output. `out` may be the same address as `xdev` (the kernel reads
+/// the whole row before it writes). `shared` is the block's double scratch, which the kernel takes as
+/// dynamic shared memory.
+fn launchRms(gp: *Gpu, xdev: u64, w: Buffer, out: u64, n: usize, eps: f32) !void {
+    const block: u32 = 256;
+    var args: gpu.Args = .{};
+    try args.add(xdev);
+    try args.add(w.base());
+    try args.add(out);
+    try args.add(@as(c_int, @intCast(n)));
+    try args.add(eps);
+    try gpu.launch(gp.rms, .{ .grid = .{ .x = 1 }, .block = .{ .x = block }, .shared = block * @sizeOf(f64) }, gp.s, &args);
 }
 
 const ExpCache = struct {
@@ -417,6 +464,12 @@ fn loadLayer(a: std.mem.Allocator, f: std.Io.File, io: std.Io, d: *const g.Docum
     const hcfs = try tensor(d, try layerNames(&key, l, "hc_ffn_scale.weight"), .f32, &.{3}, 12);
     const hcfb = try tensor(d, try layerNames(&key, l, "hc_ffn_base.weight"), .f32, &.{24}, 96);
 
+    // The two q/kv norm weights are only used by the GPU norms, so they live on the device alone.
+    const qn_bytes = try readAlloc(a, f, io, b + qn.offset, qn.len);
+    defer a.free(qn_bytes);
+    const kn_bytes = try readAlloc(a, f, io, b + kn.offset, kn.len);
+    defer a.free(kn_bytes);
+
     var lw: LayerW = .{
         .qa = try uploadQ4(a, f, io, gp, b + qa.offset, qa.len),
         .qb = try uploadQ4(a, f, io, gp, b + qb.offset, qb.len),
@@ -432,8 +485,8 @@ fn loadLayer(a: std.mem.Allocator, f: std.Io.File, io: std.Io, d: *const g.Docum
             break :blk try Buffer.fromHost(&gp.r, bytes);
         },
         .an = try readAlloc(a, f, io, b + an.offset, an.len),
-        .qn = try readAlloc(a, f, io, b + qn.offset, qn.len),
-        .kn = try readAlloc(a, f, io, b + kn.offset, kn.len),
+        .qn_dev = try Buffer.fromHost(&gp.r, qn_bytes),
+        .kn_dev = try Buffer.fromHost(&gp.r, kn_bytes),
         .fnr = try readAlloc(a, f, io, b + fnr.offset, fnr.len),
         .sinks = try readAlloc(a, f, io, b + sinkt.offset, sinkt.len),
         .hc_a = try readAlloc(a, f, io, b + hca.offset, hca.len),
@@ -545,6 +598,35 @@ fn oaOb(gp: *Gpu, lw: *const LayerW, context: *const [64 * KV]f32, out: *[H]f32)
     }
     try launchQ4(gp, lw.ob, &midv, out);
     for (out) |*v| v.* = roundBF16(v.*);
+}
+
+const Qkv = struct { queries: [64 * KV]f32, kv: Row };
+
+/// Attention's q and kv for one layer. The layer row is uploaded once and qa and kv both read it
+/// there; their products stay on the device, gp.rms normalises them in place, and qb takes the normed
+/// q as a device pointer, so q never makes the second trip the CPU path made.
+/// The oracle bf16-rounds a projection's product before its norm (project()), so the raw q and kv
+/// come home once for that rounding and go straight back; two synchronizes remain, one each side.
+fn qkv(gp: *Gpu, lw: *const LayerW, row: *const [H]f32) !Qkv {
+    const s = &g_scr.?;
+    var raw_q: [Q]f32 = undefined;
+    var out: Qkv = undefined;
+    try s.drow.upload(0, std.mem.asBytes(row));
+    try enqueueQ4Dev(gp, lw.qa.base(), s.drow.base(), H, s.dnq.base(), Q);
+    try enqueueQ4Dev(gp, lw.kv.base(), s.drow.base(), H, s.dkv.base(), KV);
+    try gp.s.synchronize();
+    try s.dnq.download(0, std.mem.asBytes(&raw_q));
+    try s.dkv.download(0, std.mem.asBytes(&out.kv));
+    for (&raw_q) |*v| v.* = roundBF16(v.*);
+    for (&out.kv) |*v| v.* = roundBF16(v.*);
+    try s.dnq.upload(0, std.mem.asBytes(&raw_q));
+    try s.dkv.upload(0, std.mem.asBytes(&out.kv));
+    try launchRms(gp, s.dnq.base(), lw.qn_dev, s.dnq.base(), Q, 1e-20);
+    try launchRms(gp, s.dkv.base(), lw.kn_dev, s.dkv.base(), KV, 1e-20);
+    try launchQ4Dev(gp, lw.qb.base(), s.dnq.base(), Q, &out.queries);
+    try s.dkv.download(0, std.mem.asBytes(&out.kv));
+    for (&out.queries) |*v| v.* = roundBF16(v.*);
+    return out;
 }
 
 fn makeMix(comptime T: type, residual: *const [4][H]f32, w: []const f32, scale: []const u8, bias: []const u8, eps: f32, stable: bool) !struct { pre: [4]T, post: [4]T, c: [4][4]T } {
@@ -768,6 +850,8 @@ const RouteBufs = struct {
     exp_mid: Buffer,
     combined: Buffer,
     out: Buffer,
+    /// The fused kernel's 18 payload addresses (expert-major gate/up/down), rewritten per layer.
+    wa: Buffer,
 };
 
 fn routeScore(z: f32) f64 {
@@ -816,7 +900,13 @@ fn gateRoute(gp: *Gpu, lw: *const LayerW, xn: *const [H]f32, bufs: *RouteBufs, p
         picks[t] = id;
         coeff[t] = @floatCast(routeScore(z[id]) * 1.5 / (mass + 1e-20));
     }
+    // The reduce and the fused gather both read the weights from the device.
+    try bufs.coeff.upload(0, std.mem.asBytes(coeff));
 }
+
+// One tf_ds41_expert_gather6 launch per layer (gate, up, swiglu, down and the six-way sum) instead of
+// 6 experts x [gate, up, swiglu, down] + reduce6 = 19 launches; false restores that path in one line.
+const expert_fusion = false;
 
 fn experts(gp: *Gpu, a: std.mem.Allocator, f: std.Io.File, io: std.Io, lw: *const LayerW, layer: usize, xn: *const [H]f32, picks: [K]u16, bufs: *RouteBufs, cache: *ExpCache, out: *[H]f32) !void {
     try bufs.dx.upload(0, std.mem.asBytes(xn));
@@ -830,16 +920,37 @@ fn experts(gp: *Gpu, a: std.mem.Allocator, f: std.Io.File, io: std.Io, lw: *cons
     } else {
         reader = try sparse.Reader.init(f, io, exact_bytes, lw.bank_base, lw.bank_len, @intCast(layer), picks);
     }
+    // The 18 payload addresses the fused kernel gathers: expert-major, gate then up then down.
+    var waddrs: [K * 3]u64 = undefined;
     for (picks, 0..) |expert, k| {
         for ([_]vq.Projection{ .gate, .up, .down }, 0..) |proj, pi| {
-            const waddr = if (lw.bank) |bank|
+            waddrs[k * 3 + pi] = if (lw.bank) |bank|
                 try bank.address(plan[k].windows[pi].offset)
             else blk: {
                 const payload = try reader.?.readProjection(k, proj, staging);
                 const key = (@as(u64, layer) << 32) | (@as(u64, expert) << 2) | pi;
-                const b = try cache.get(a, gp, key, payload);
-                break :blk b.base();
+                break :blk (try cache.get(a, gp, key, payload)).base();
             };
+        }
+    }
+    if (expert_fusion and gp.expert6 != 0) {
+        try bufs.wa.upload(0, std.mem.asBytes(&waddrs));
+        var fa: gpu.Args = .{};
+        try fa.add(bufs.dx.base());
+        try fa.add(bufs.wa.base());
+        try fa.add(bufs.coeff.base());
+        try fa.add(bufs.out.base());
+        try fa.add(@as(u32, H));
+        try fa.add(@as(u32, MID));
+        const ef: Function = .{ .r = &gp.r, .handle = @ptrFromInt(gp.expert6) };
+        try gpu.launch(ef, .{ .grid = .{ .x = K }, .block = .{ .x = 1024 } }, gp.s, &fa);
+        try gp.s.synchronize();
+        try bufs.out.download(0, std.mem.asBytes(out));
+        return;
+    }
+    for (0..K) |k| {
+        for ([_]vq.Projection{ .gate, .up, .down }, 0..) |proj, pi| {
+            const waddr = waddrs[k * 3 + pi];
             var pa: gpu.Args = .{};
             if (proj == .gate) {
                 try pa.add(waddr);
@@ -896,17 +1007,9 @@ fn forwardToken(a: std.mem.Allocator, gp: *Gpu, f: std.Io.File, io: std.Io, d: *
         for (0..4) |k| layer_input[k] = embrow;
         var row = embrow;
         try norm(&row, lw.an, 1e-20);
-        var q: [Q]f32 = undefined;
-        var kvr: Row = undefined;
-        try project(gp, lw.qa, &row, &q);
-        try project(gp, lw.kv, &row, &kvr);
-        try norm(&q, lw.qn, 1e-20);
-        try norm(&kvr, lw.kn, 1e-20);
-        var queries: [64 * KV]f32 = undefined;
-        try launchQ4(gp, lw.qb, &q, &queries);
-        for (&queries) |*v| v.* = roundBF16(v.*);
+        var qkv_out = try qkv(gp, lw, &row);
         var context: [64 * KV]f32 = undefined;
-        try attn(gp, state, c, 0, pos, &queries, &kvr, lw.sinks, &.{}, &context);
+        try attn(gp, state, c, 0, pos, &qkv_out.queries, &qkv_out.kv, lw.sinks, &.{}, &context);
         if (pos == 0) std.debug.print("d0: attn ok\n", .{});
         var out: [H]f32 = undefined;
         try oaOb(gp, lw, &context, &out);
@@ -935,12 +1038,7 @@ fn forwardToken(a: std.mem.Allocator, gp: *Gpu, f: std.Io.File, io: std.Io, d: *
             v.* = roundBF16(@floatCast(s));
         }
         try norm(&row, lw.an, 1e-20);
-        var q: [Q]f32 = undefined;
-        var kvr: Row = undefined;
-        try project(gp, lw.qa, &row, &q);
-        try project(gp, lw.kv, &row, &kvr);
-        try norm(&q, lw.qn, 1e-20);
-        try norm(&kvr, lw.kn, 1e-20);
+        var qkv_out = try qkv(gp, lw, &row);
         const ratio = c.compressRatio(@intCast(layer));
         const comp_slice = try a.alloc(Row, MAXPOS);
         defer a.free(comp_slice);
@@ -954,11 +1052,8 @@ fn forwardToken(a: std.mem.Allocator, gp: *Gpu, f: std.Io.File, io: std.Io, d: *
             comp_len = visible;
             @memcpy(comp_slice[0..visible], state.compressed[slot][0..visible]);
         }
-        var queries: [64 * KV]f32 = undefined;
-        try launchQ4(gp, lw.qb, &q, &queries);
-        for (&queries) |*v| v.* = roundBF16(v.*);
         var context: [64 * KV]f32 = undefined;
-        try attn(gp, state, c, layer, pos, &queries, &kvr, lw.sinks, comp_slice[0..comp_len], &context);
+        try attn(gp, state, c, layer, pos, &qkv_out.queries, &qkv_out.kv, lw.sinks, comp_slice[0..comp_len], &context);
         var out: [H]f32 = undefined;
         try oaOb(gp, lw, &context, &out);
         const stage = try attnMerge(layer, &out, &prior_streams, lw, 1e-20);
@@ -1051,6 +1146,9 @@ fn runBody(init: std.process.Init) !void {
             .dr = try Buffer.alloc(&gp.r, 256),
             .dc = try Buffer.alloc(&gp.r, MAXPOS * 512 * 4),
             .dst = try Buffer.alloc(&gp.r, 64 * KV * 4),
+            .drow = try Buffer.alloc(&gp.r, H * 4),
+            .dnq = try Buffer.alloc(&gp.r, Q * 4),
+            .dkv = try Buffer.alloc(&gp.r, KV * 4),
             .dring = undefined,
         };
         for (0..40) |l| scr.dring[l] = try Buffer.alloc(&gp.r, swao.ring_rows * 512 * 4);
@@ -1088,6 +1186,7 @@ fn runBody(init: std.process.Init) !void {
     const et = d.getTensor("token_embd.weight") orelse return error.MissingTensor;
     std.debug.print("loaded 40 layers + head in {d} ms\n", .{nowMs() - t0});
 
+    var waddrs0: [K * 3]u64 = @splat(0);
     var bufs: RouteBufs = .{
         .df = try Buffer.alloc(&gp.r, 4),
         .dx = try Buffer.alloc(&gp.r, H * 4),
@@ -1099,6 +1198,7 @@ fn runBody(init: std.process.Init) !void {
         .exp_mid = try Buffer.alloc(&gp.r, MID * 4),
         .combined = try Buffer.alloc(&gp.r, K * H * 4),
         .out = try Buffer.alloc(&gp.r, H * 4),
+        .wa = try Buffer.fromHost(&gp.r, std.mem.asBytes(&waddrs0)),
     };
 
     var tokenizer = try tokmod.loadTokenizer(io, a, tok_path);
