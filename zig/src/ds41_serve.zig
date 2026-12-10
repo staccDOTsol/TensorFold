@@ -1215,14 +1215,19 @@ fn runBody(init: std.process.Init) !void {
     // Serving loop: one request per line, "<budget> <prompt>" with the prompt's newlines sent
     // as 0x01. Reply = the tokenizer's text, then the END sentinel, flushed per request.
     while (true) {
-        const line = stdin.interface.takeDelimiterExclusive('\n') catch |e| switch (e) {
+        var hdr: [4]u8 = undefined;
+        stdin.interface.readSliceAll(&hdr) catch |e| switch (e) {
             error.EndOfStream => break,
             else => return e,
         };
-        if (line.len == 0) continue;
-        const sp = std.mem.indexOfScalar(u8, line, ' ') orelse continue;
-        const req_budget = std.fmt.parseInt(usize, line[0..sp], 10) catch continue;
-        const prompt = line[sp + 1 ..];
+        const need = std.mem.readInt(u32, &hdr, .little);
+        if (need == 0 or need > (1 << 20)) break;
+        const payload = try a.alloc(u8, need);
+        defer a.free(payload);
+        try stdin.interface.readSliceAll(payload);
+        const sp = std.mem.indexOfScalar(u8, payload, ' ') orelse continue;
+        const req_budget = std.fmt.parseInt(usize, payload[0..sp], 10) catch continue;
+        const prompt = payload[sp + 1 ..];
         for (prompt) |*ch| {
             if (ch.* == 1) ch.* = '\n';
         }
@@ -1269,5 +1274,7 @@ fn runBody(init: std.process.Init) !void {
         }
         try stdout.interface.writeAll("\x01\x02END\x02\x01\n");
         try stdout.interface.flush();
+        std.debug.print("SENT written, awaiting next line\n", .{});
     }
+    std.debug.print("stdin closed, exiting\n", .{});
 }
