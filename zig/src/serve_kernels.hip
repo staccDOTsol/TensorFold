@@ -16,7 +16,7 @@ __device__ __forceinline__ float tf_fp8(unsigned char b) {
 // w holds 800 blocks of (32 rows x I bytes) followed by 800 blocks of I/32 scale bytes.
 // rows is the 24-row bf16 history; output row n takes row n/32 (as the CPU reference).
 extern "C" __global__ void tf_ds41_engram_project(
-    const unsigned char* w, const unsigned short* rows, float* dense,
+    const unsigned char* w, const unsigned short* rows, const float* lut, float* dense,
     int I, int O) {
     const int n = blockIdx.x * blockDim.x + threadIdx.x;
     if (n >= O) return;
@@ -24,15 +24,31 @@ extern "C" __global__ void tf_ds41_engram_project(
     const unsigned char* src = w + (size_t)b * I * 32 + (size_t)(n % 32) * I;
     const unsigned char* sc = w + (size_t)I * O + (size_t)b * (I / 32);
     const unsigned short* row = rows; // one shared 6144-vector for every block (as the CPU reference)
-    double sum = 0.0;
-    for (int j = 0; j < I; ++j) {
-        const unsigned short z = row[j];
-        const float v = __builtin_bit_cast(float, (unsigned)z << 16);
-        // 2^(scale-127) as an exponent field: one integer build instead of an ldexpf call.
+    // fp32 with four partial sums: fp64 is emulated on gfx1151 and was the whole cost.
+    float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+    int j = 0;
+    for (; j + 3 < I; j += 4) {
+        const unsigned m0 = (unsigned)sc[(j + 0) >> 5], m1 = (unsigned)sc[(j + 1) >> 5];
+        const unsigned m2 = (unsigned)sc[(j + 2) >> 5], m3 = (unsigned)sc[(j + 3) >> 5];
+        const float f0 = m0 == 0u || m0 == 255u ? 0.0f : __builtin_bit_cast(float, m0 << 23);
+        const float f1 = m1 == 0u || m1 == 255u ? 0.0f : __builtin_bit_cast(float, m1 << 23);
+        const float f2 = m2 == 0u || m2 == 255u ? 0.0f : __builtin_bit_cast(float, m2 << 23);
+        const float f3 = m3 == 0u || m3 == 255u ? 0.0f : __builtin_bit_cast(float, m3 << 23);
+        const float v0 = __builtin_bit_cast(float, (unsigned)row[j + 0] << 16) * f0;
+        const float v1 = __builtin_bit_cast(float, (unsigned)row[j + 1] << 16) * f1;
+        const float v2 = __builtin_bit_cast(float, (unsigned)row[j + 2] << 16) * f2;
+        const float v3 = __builtin_bit_cast(float, (unsigned)row[j + 3] << 16) * f3;
+        s0 += v0 * __ldg(lut + src[j + 0]);
+        s1 += v1 * __ldg(lut + src[j + 1]);
+        s2 += v2 * __ldg(lut + src[j + 2]);
+        s3 += v3 * __ldg(lut + src[j + 3]);
+    }
+    for (; j < I; ++j) {
         const unsigned e = (unsigned)sc[j >> 5];
         const float mul = e == 0u || e == 255u ? 0.0f : __builtin_bit_cast(float, e << 23);
-        sum += (double)(v * mul) * (double)tf_fp8(src[j]);
+        s0 += __builtin_bit_cast(float, (unsigned)row[j] << 16) * mul * __ldg(lut + src[j]);
     }
+    float sum = (s0 + s1) + (s2 + s3);
     dense[n] = __builtin_bit_cast(float, ((__builtin_bit_cast(unsigned, (float)sum)) + 32767u + (((__builtin_bit_cast(unsigned, (float)sum)) >> 16) & 1u)) & 0xffff0000u);
 }
 
