@@ -665,6 +665,10 @@ fn dequantRowToF32(gt: gguf.GgmlType, src: []const u8, dst: []f32) void {
                 bi += 24;
             }) gguf.dequantQ5_1Block(src[bi..][0..24], dst[i..][0..32]);
         },
+        .iq4_nl => {
+            for (0..dst.len / 32) |i|
+                gguf.dequantIq4NlBlock(src[i * 18 ..][0..18], dst[i * 32 ..][0..32]);
+        },
         .q8_0 => {
             var i: usize = 0;
             var bi: usize = 0;

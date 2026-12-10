@@ -55,18 +55,26 @@ fn metadataCeiling(c: *meta.Cursor) void {
     c.ceiling = c.pos + @min(c.limits.metadata_bytes, c.bytes.len - c.pos);
 }
 /// The entire serialized index and every tensor range are checked before allocating an index or array.
-fn validate(bytes: []const u8, limits: Limits, unsupported: ?*UnsupportedTensor) !Header {
+fn validate(bytes: []const u8, logical_len: usize, limits: Limits, unsupported: ?*UnsupportedTensor, ds41: bool) !Header {
     var c = cursor(bytes, limits);
     c.unsupported = unsupported;
     var h = try prefix(&c);
     metadataCeiling(&c);
-    for (0..h.metadata) |_| try alignEntry(try entry(&c), &h);
+    var is_ds41 = false;
+    for (0..h.metadata) |_| {
+        const e = try entry(&c);
+        try alignEntry(e, &h);
+        if (std.mem.eql(u8, e.key, "general.architecture"))
+            is_ds41 = e.value == .string and std.mem.eql(u8, e.value.string, "deepseek4");
+    }
+    if (ds41 and !is_ds41) return error.WrongCheckpointArchitecture;
     c.ceiling = bytes.len;
     const tensor_start = c.pos;
-    for (0..h.tensors) |_| _ = try Tensor.read(&c);
+    for (0..h.tensors) |_| _ = try Tensor.readFlavor(&c, ds41);
     try dataStart(&c, &h);
+    if (h.data > logical_len) return error.TensorOutsideFile;
     c.pos = tensor_start;
-    for (0..h.tensors) |_| try range(try Tensor.read(&c), h, bytes.len);
+    for (0..h.tensors) |_| try range(try Tensor.readFlavor(&c, ds41), h, logical_len);
     return h;
 }
 pub const Document = struct {
@@ -85,8 +93,20 @@ pub const Document = struct {
     }
     /// Optional unsupported-type details borrow the input and survive a refused parse without allocation.
     pub fn parseDiagnosed(gpa: std.mem.Allocator, bytes: []const u8, limits: Limits, unsupported: ?*UnsupportedTensor) !Document {
+        return parseFlavor(gpa, bytes, bytes.len, limits, unsupported, false);
+    }
+
+    /// Index the DS4.1 variant without mapping all its weights. Ranges are validated
+    /// against the declared full length; bytes are exposed only for whole tensors in
+    /// the actual prefix. This deliberately does not attest the checkpoint's integrity.
+    pub fn parseDeepseek4Index(gpa: std.mem.Allocator, prefix_bytes: []const u8, logical_len: usize, limits: Limits) !Document {
+        if (prefix_bytes.len > logical_len) return error.GgufFileChanged;
+        return parseFlavor(gpa, prefix_bytes, logical_len, limits, null, true);
+    }
+
+    fn parseFlavor(gpa: std.mem.Allocator, bytes: []const u8, logical_len: usize, limits: Limits, unsupported: ?*UnsupportedTensor, ds41: bool) !Document {
         if (unsupported) |p| p.* = .{};
-        const h = try validate(bytes, limits, unsupported);
+        const h = try validate(bytes, logical_len, limits, unsupported, ds41);
         const metadata = try gpa.alloc(Entry, h.metadata);
         errdefer gpa.free(metadata);
         const tensors = try gpa.alloc(Tensor, h.tensors);
@@ -105,9 +125,11 @@ pub const Document = struct {
             pos.value_ptr.* = i;
         }
         for (tensors) |*t| {
-            t.* = try Tensor.read(&c);
-            try range(t.*, h, bytes.len);
-            t.bytes = bytes[h.data + t.offset ..][0..t.len];
+            t.* = try Tensor.readFlavor(&c, ds41);
+            try range(t.*, h, logical_len);
+            const start = h.data + t.offset;
+            if (start <= bytes.len and t.len <= bytes.len - start)
+                t.bytes = bytes[start..][0..t.len];
         }
         std.mem.sort(Tensor, tensors, {}, struct {
             fn less(_: void, a: Tensor, b: Tensor) bool {

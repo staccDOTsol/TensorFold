@@ -399,6 +399,22 @@ pub fn build(b: *std.Build) void {
     b.step("test-template-limits-host", "Chat template nesting, render steps, stack and memory limits without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = template_limits, .filters = &.{"security:"} })).step);
     @import("zig/build/template_prefix.zig").add(b, test_step);
     @import("zig/build/cpu.zig").steps(b, target, optimize, build_options, cuda_options.strip, test_step);
+    {
+        const serve_mod = b.createModule(.{
+            .root_source_file = b.path("zig/src/ds41_serve.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseFast,
+            .link_libc = true,
+            .imports = &.{.{ .name = "ds41_engram_input", .module = b.createModule(.{
+                .root_source_file = b.path("zig/src/ds41_engram_input.zig"),
+                .target = b.graph.host,
+                .optimize = .ReleaseFast,
+                .link_libc = true,
+            }) }},
+        });
+        const serve = b.addExecutable(.{ .name = "ds41-serve", .root_module = serve_mod });
+        b.step("ds41-serve", "Install the warm TensorFold HIP DeepSeek-V4.1 VQ worker into zig-out/bin").dependOn(&b.addInstallArtifact(serve, .{}).step);
+    }
     sys_build.wire(b);
     @import("zig/build/checkpoint_config.zig").tests(b);
     @import("zig/build/checkpoint_config.zig").wire(b);

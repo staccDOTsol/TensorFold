@@ -125,7 +125,8 @@ test "GGUF: tensor lengths follow row geometry and sorted ranges, with custom al
 }
 
 test "GGUF: every supported block size and raw dtype has an exact bounded byte view" {
-    inline for (std.meta.tags(g.TensorKind)) |kind| {
+    for (std.meta.tags(g.TensorKind)) |kind| {
+        if (kind == .ds41_vq_blob or kind == .ds41_fp8_32x32) continue;
         const layout = kind.block();
         var b = Fixture.init(1, 0);
         b.tensor("w", &.{ @intCast(layout.values), 2 }, kind, 0);
@@ -463,4 +464,24 @@ test "GGUF: mutation between validation and indexing rechecks tensor range befor
         } else |err| try t.expectEqual(case.err, err);
         try t.expect(m.changed);
     }
+}
+
+test "GGUF: DS4.1 vendor types need explicit index mode and never borrow absent weights" {
+    var b = Fixture.init(2, 1);
+    b.kv("general.architecture", .{ .string = "deepseek4" });
+    b.tensor("expert", &.{64}, .ds41_vq_blob, 0);
+    b.tensor("engram", &.{ 32, 32 }, .ds41_fp8_32x32, 64);
+    b.finish(32, 64);
+    try refused(&b, error.UnsupportedTensorType);
+    var index = try g.Document.parseDeepseek4Index(t.allocator, b.slice(), b.len + 1025, .{});
+    defer index.deinit();
+    try t.expectEqual(@as(usize, 64), index.getTensor("expert").?.bytes.len);
+    try t.expectEqual(@as(usize, 1025), index.getTensor("engram").?.len);
+    try t.expectEqual(@as(usize, 0), index.getTensor("engram").?.bytes.len);
+    try t.expectError(error.TensorOutsideFile, g.Document.parseDeepseek4Index(t.allocator, b.slice(), b.len + 1024, .{}));
+    var wrong = Fixture.init(1, 1);
+    wrong.kv("general.architecture", .{ .string = "another" });
+    wrong.tensor("expert", &.{64}, .ds41_vq_blob, 0);
+    wrong.finish(32, 64);
+    try t.expectError(error.WrongCheckpointArchitecture, g.Document.parseDeepseek4Index(t.allocator, wrong.slice(), wrong.len, .{}));
 }

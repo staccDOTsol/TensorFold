@@ -84,6 +84,7 @@ pub const GgmlType = enum(u32) {
     q4_k = 12,
     q5_k = 13,
     q6_k = 14,
+    iq4_nl = 20,
     bf16 = 30,
     _,
 
@@ -136,7 +137,7 @@ pub const GgmlType = enum(u32) {
 
     pub fn canDequant(self: GgmlType) bool {
         return switch (self) {
-            .f32, .f16, .bf16, .q4_0, .q4_1, .q5_0, .q5_1, .q8_0, .q4_k, .q5_k, .q6_k => true,
+            .f32, .f16, .bf16, .q4_0, .q4_1, .q5_0, .q5_1, .q8_0, .q4_k, .q5_k, .q6_k, .iq4_nl => true,
             _ => false,
         };
     }
@@ -1450,6 +1451,7 @@ fn dequantSingleBlock(gt: GgmlType, src: []const u8, dst: []f32) void {
         .q5_0 => dequantQ5_0Block(src[0..22], dst[0..32]),
         .q5_1 => dequantQ5_1Block(src[0..24], dst[0..32]),
         .q8_0 => dequantQ8_0Block(src[0..34], dst[0..32]),
+        .iq4_nl => dequantIq4NlBlock(src[0..18], dst[0..32]),
         .q4_k => dequantQ4_KBlock(src[0..144], dst[0..256]),
         .q5_k => dequantQ5_KBlock(src[0..176], dst[0..256]),
         .q6_k => dequantQ6_KBlock(src[0..210], dst[0..256]),
@@ -1513,6 +1515,14 @@ fn dequantBlocksToF32(gt: GgmlType, src: []const u8, dst: []f32) void {
                 i += 32;
                 bi += 34;
             }) dequantQ8_0Block(src[bi..][0..34], dst[i..][0..32]);
+        },
+        .iq4_nl => {
+            var i: usize = 0;
+            var bi: usize = 0;
+            while (i < dst.len) : ({
+                i += 32;
+                bi += 18;
+            }) dequantIq4NlBlock(src[bi..][0..18], dst[i..][0..32]);
         },
         .q4_k => {
             var i: usize = 0;
@@ -1818,6 +1828,7 @@ fn repackRowsDispatch(comptime mode: PackMode, ctx: RepackWorkerCtx) void {
         .q5_0 => repackTypedRows(.q5_0, mode, ctx),
         .q5_1 => repackTypedRows(.q5_1, mode, ctx),
         .q8_0 => repackTypedRows(.q8_0, mode, ctx),
+        .iq4_nl => repackTypedRows(.iq4_nl, mode, ctx),
         .q4_k => repackTypedRows(.q4_k, mode, ctx),
         .q5_k => repackTypedRows(.q5_k, mode, ctx),
         .q6_k => repackTypedRows(.q6_k, mode, ctx),
@@ -3099,4 +3110,25 @@ test "isInkling2Arch, isInkling2File, getF64, and tokenizer scores/model_type/ad
     try std.testing.expectEqualStrings("", td_def.model_type);
     try std.testing.expectEqual(@as(?bool, null), td_def.add_space_prefix);
     try std.testing.expectEqual(@as(usize, 0), td_def.scores.len);
+}
+
+pub fn dequantIq4NlBlock(src: *const [18]u8, dst: *[32]f32) void {
+    const levels = [16]i8{ -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113 };
+    const d = readF16AsF32(src[0..2]);
+    for (src[2..], 0..) |b, i| {
+        dst[i] = d * @as(f32, @floatFromInt(levels[b & 15]));
+        dst[i + 16] = d * @as(f32, @floatFromInt(levels[b >> 4]));
+    }
+}
+
+test "IQ4_NL packed nibbles decode in GGML row order before Vulkan repacking" {
+    var src: [18]u8 = undefined;
+    std.mem.writeInt(u16, src[0..2], 0x3800, .little); // half precision 0.5
+    for (0..16) |i| src[i + 2] = @as(u8, @intCast(i)) | (@as(u8, @intCast(15 - i)) << 4);
+    var v: [32]f32 = undefined;
+    try std.testing.expect(GgmlType.iq4_nl.canDequant());
+    dequantBlocksToF32(.iq4_nl, &src, &v);
+    const want = [_]f32{ -63.5, -52, -41.5, -32.5, -24.5, -17.5, -11, -5, 0.5, 6.5, 12.5, 19, 26.5, 34.5, 44.5, 56.5 };
+    try std.testing.expectEqualSlices(f32, &want, v[0..16]);
+    for (0..16) |i| try std.testing.expectEqual(want[15 - i], v[16 + i]);
 }

@@ -225,6 +225,14 @@ pub fn runInkling2GenerateEx(
         m.reset();
     }
 
+    // Reserve the whole HTTP turn once. Dense Inkling growth copies the old
+    // ring and waits idle; without this, long decode can grow on each token.
+    // Sparse page ownership follows its normal per-write path.
+    if (m.global_pages == null and max_toks > 0) {
+        const turn_capacity: u32 = @intCast(prompt_ids.len + @as(usize, max_toks));
+        try m.ensureGlobalKvCapacity(turn_capacity);
+    }
+
     var prefilled = cached_tokens;
     if (enable_prefix_cache) {
         if (snaps) |cache| {
