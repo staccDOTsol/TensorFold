@@ -271,6 +271,8 @@ const Gpu = struct {
     /// The fused routed-expert gather as a raw handle (8 bytes keeps the by-value Gpu return
     /// small), null when the serve-kernels .co predates it.
     expert6: usize, // 0 = absent
+    /// Device-side bf16 rounding (tf_ds41_round_bf16). 0 = absent, host falls back to rounding.
+    round_f: usize, // 0 = absent
 
     fn init(alloc: std.mem.Allocator, io: std.Io, dll: []const u8, seq_co: []const u8, swa_co: []const u8, q4_co: []const u8, kern_co: []const u8) !Gpu {
         var r = try hip.Runtime.openPath(dll);
@@ -312,6 +314,11 @@ const Gpu = struct {
             break :blk @intFromPtr(f.handle.?);
         };
         if (expert6 == 0) std.debug.print("hl: serve kernels without tf_ds41_expert_gather6\n", .{});
+        const round_f: usize = blk: {
+            const f = kern.function("tf_ds41_round_bf16") catch break :blk 0;
+            break :blk @intFromPtr(f.handle.?);
+        };
+        if (round_f == 0) std.debug.print("hl: serve kernels without tf_ds41_round_bf16\n", .{});
         return .{
             .r = r,
             .ctx = ctx,
@@ -326,6 +333,7 @@ const Gpu = struct {
             .eng_proj = try kern.function("tf_ds41_engram_project"),
             .rms = try kern.function("tf_ds41_rms_norm_f32"),
             .expert6 = expert6,
+            .round_f = round_f,
         };
     }
 };
@@ -391,6 +399,17 @@ fn launchQ4Dev(gp: *Gpu, waddr: u64, xdev: u64, k: usize, y: []f32) !void {
 /// in one block and bf16-rounds each output. `out` may be the same address as `xdev` (the kernel reads
 /// the whole row before it writes). `shared` is the block's double scratch, which the kernel takes as
 /// dynamic shared memory.
+/// Round a device float buffer to bf16 in place (matches the host roundBF16 exactly).
+fn launchRound(gp: *Gpu, p: u64, n: usize) !void {
+    // Reuse the runtime pointer the other kernels carry: Gpu is returned by value, so &gp.r is a
+    // different address than stream.r and launch() rejects the mismatch with error.Invalid.
+    const f: Function = .{ .r = gp.rms.r, .handle = @ptrFromInt(gp.round_f) };
+    var args: gpu.Args = .{};
+    try args.add(p);
+    try args.add(@as(c_int, @intCast(n)));
+    try gpu.launch(f, .{ .grid = .{ .x = @intCast((n + 255) / 256) }, .block = .{ .x = 256 } }, gp.s, &args);
+}
+
 fn launchRms(gp: *Gpu, xdev: u64, w: Buffer, out: u64, n: usize, eps: f32) !void {
     const block: u32 = 256;
     var args: gpu.Args = .{};
@@ -616,10 +635,15 @@ fn oaOb(gp: *Gpu, lw: *const LayerW, context: *const [64 * KV]f32, out: *[H]f32)
     for (0..8) |i| {
         try enqueueQ4Dev(gp, try lw.oa.address(i * oaGroupBytes), s.dctx.base() + i * 4096 * 4, 4096, s.dmid.base() + i * 1024 * 4, 1024);
     }
-    try gp.s.synchronize();
-    try s.dmid.download(0, std.mem.asBytes(&midv));
-    for (&midv) |*v| v.* = roundBF16(v.*);
-    try s.dmid.upload(0, std.mem.asBytes(&midv));
+    if (gp.round_f != 0) {
+        // Round mid on the device: one launch instead of sync + 32 KB down + 32 KB up.
+        try launchRound(gp, s.dmid.base(), 8192);
+    } else {
+        try gp.s.synchronize();
+        try s.dmid.download(0, std.mem.asBytes(&midv));
+        for (&midv) |*v| v.* = roundBF16(v.*);
+        try s.dmid.upload(0, std.mem.asBytes(&midv));
+    }
     try enqueueQ4Dev(gp, lw.ob.base(), s.dmid.base(), 8192, s.dy.base(), H);
     try gp.s.synchronize();
     try s.dy.download(0, std.mem.asBytes(out));
@@ -640,13 +664,19 @@ fn qkv(gp: *Gpu, lw: *const LayerW, row: *const [H]f32) !Qkv {
     try s.drow.upload(0, std.mem.asBytes(row));
     try enqueueQ4Dev(gp, lw.qa.base(), s.drow.base(), H, s.dnq.base(), Q);
     try enqueueQ4Dev(gp, lw.kv.base(), s.drow.base(), H, s.dkv.base(), KV);
-    try gp.s.synchronize();
-    try s.dnq.download(0, std.mem.asBytes(&raw_q));
-    try s.dkv.download(0, std.mem.asBytes(&out.kv));
-    for (&raw_q) |*v| v.* = roundBF16(v.*);
-    for (&out.kv) |*v| v.* = roundBF16(v.*);
-    try s.dnq.upload(0, std.mem.asBytes(&raw_q));
-    try s.dkv.upload(0, std.mem.asBytes(&out.kv));
+    if (gp.round_f != 0) {
+        // q and kv are rounded where they live; kv comes home once after its norm below.
+        try launchRound(gp, s.dnq.base(), Q);
+        try launchRound(gp, s.dkv.base(), KV);
+    } else {
+        try gp.s.synchronize();
+        try s.dnq.download(0, std.mem.asBytes(&raw_q));
+        try s.dkv.download(0, std.mem.asBytes(&out.kv));
+        for (&raw_q) |*v| v.* = roundBF16(v.*);
+        for (&out.kv) |*v| v.* = roundBF16(v.*);
+        try s.dnq.upload(0, std.mem.asBytes(&raw_q));
+        try s.dkv.upload(0, std.mem.asBytes(&out.kv));
+    }
     try launchRms(gp, s.dnq.base(), lw.qn_dev, s.dnq.base(), Q, 1e-20);
     try launchRms(gp, s.dkv.base(), lw.kn_dev, s.dkv.base(), KV, 1e-20);
     try launchQ4Dev(gp, lw.qb.base(), s.dnq.base(), Q, &out.queries);
