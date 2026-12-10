@@ -340,6 +340,8 @@ const Scratch = struct {
     drow: Buffer,
     dnq: Buffer,
     dkv: Buffer,
+    dctx: Buffer,
+    dmid: Buffer,
     dring: [40]Buffer,
 };
 var g_scr: ?Scratch = null;
@@ -591,12 +593,21 @@ fn project(gp: *Gpu, w: Buffer, x: *const [H]f32, out: []f32) !void {
     for (out) |*v| v.* = roundBF16(v.*);
 }
 fn oaOb(gp: *Gpu, lw: *const LayerW, context: *const [64 * KV]f32, out: *[H]f32) !void {
+    // Eight oa projections enqueued back to back on the device, one context upload and one sync
+    // (was eight upload+launch+sync+download round trips per layer).
+    const s = &g_scr.?;
     var midv: [8192]f32 = undefined;
+    try s.dctx.upload(0, std.mem.asBytes(context));
     for (0..8) |i| {
-        try launchQ4At(gp, try lw.oa.address(i * oaGroupBytes), context[i * 4096 ..][0..4096], midv[i * 1024 ..][0..1024]);
-        for (midv[i * 1024 ..][0..1024]) |*v| v.* = roundBF16(v.*);
+        try enqueueQ4Dev(gp, try lw.oa.address(i * oaGroupBytes), s.dctx.base() + i * 4096 * 4, 4096, s.dmid.base() + i * 1024 * 4, 1024);
     }
-    try launchQ4(gp, lw.ob, &midv, out);
+    try gp.s.synchronize();
+    try s.dmid.download(0, std.mem.asBytes(&midv));
+    for (&midv) |*v| v.* = roundBF16(v.*);
+    try s.dmid.upload(0, std.mem.asBytes(&midv));
+    try enqueueQ4Dev(gp, lw.ob.base(), s.dmid.base(), 8192, s.dy.base(), H);
+    try gp.s.synchronize();
+    try s.dy.download(0, std.mem.asBytes(out));
     for (out) |*v| v.* = roundBF16(v.*);
 }
 
@@ -906,7 +917,7 @@ fn gateRoute(gp: *Gpu, lw: *const LayerW, xn: *const [H]f32, bufs: *RouteBufs, p
 
 // One tf_ds41_expert_gather6 launch per layer (gate, up, swiglu, down and the six-way sum) instead of
 // 6 experts x [gate, up, swiglu, down] + reduce6 = 19 launches; false restores that path in one line.
-const expert_fusion = false;
+const expert_fusion = true;
 
 fn experts(gp: *Gpu, a: std.mem.Allocator, f: std.Io.File, io: std.Io, lw: *const LayerW, layer: usize, xn: *const [H]f32, picks: [K]u16, bufs: *RouteBufs, cache: *ExpCache, out: *[H]f32) !void {
     try bufs.dx.upload(0, std.mem.asBytes(xn));
@@ -943,7 +954,11 @@ fn experts(gp: *Gpu, a: std.mem.Allocator, f: std.Io.File, io: std.Io, lw: *cons
         try fa.add(@as(u32, H));
         try fa.add(@as(u32, MID));
         const ef: Function = .{ .r = &gp.r, .handle = @ptrFromInt(gp.expert6) };
-        try gpu.launch(ef, .{ .grid = .{ .x = K }, .block = .{ .x = 1024 } }, gp.s, &fa);
+        {
+            const rc = gp.r.api.hipModuleLaunchKernel(ef.handle, K, 1, 1, 1024, 1, 1, 0, gp.s.handle, fa.pointers(), null);
+            std.debug.print("hl: expert launch rc {d} args {d} bytes {d}\n", .{ rc, fa.count, fa.used });
+            if (rc != 0) return error.Invalid;
+        }
         try gp.s.synchronize();
         try bufs.out.download(0, std.mem.asBytes(out));
         return;
@@ -1149,6 +1164,8 @@ fn runBody(init: std.process.Init) !void {
             .drow = try Buffer.alloc(&gp.r, H * 4),
             .dnq = try Buffer.alloc(&gp.r, Q * 4),
             .dkv = try Buffer.alloc(&gp.r, KV * 4),
+            .dctx = try Buffer.alloc(&gp.r, 64 * KV * 4),
+            .dmid = try Buffer.alloc(&gp.r, 8192 * 4),
             .dring = undefined,
         };
         for (0..40) |l| scr.dring[l] = try Buffer.alloc(&gp.r, swao.ring_rows * 512 * 4);
