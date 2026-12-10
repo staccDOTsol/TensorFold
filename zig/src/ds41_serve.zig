@@ -114,6 +114,7 @@ const Module = @import("hip/module.zig").Module;
 const Function = @import("hip/module.zig").Function;
 const Stream = @import("hip/stream.zig").Stream;
 const Buffer = @import("hip/memory.zig").DeviceBuffer;
+const HostBuffer = @import("hip/memory.zig").HostBuffer;
 const gpu = @import("hip/launch.zig");
 
 const H = 5120;
@@ -343,6 +344,8 @@ const Scratch = struct {
     dctx: Buffer,
     dmid: Buffer,
     dring: [40]Buffer,
+    hq: HostBuffer,
+    hctx: HostBuffer,
 };
 var g_scr: ?Scratch = null;
 var g_prof: [10]i64 = @splat(0); // engram, attn, route, experts, finish, head
@@ -568,7 +571,8 @@ fn attn(gp: *Gpu, state: *State, c: *const Cfg, l: usize, pos: usize, queries: *
     swao.rotateTail(&key, rot, false);
     const cache = try state.appendWindow(l, pos, key);
     const s = &g_scr.?;
-    try s.dq.upload(0, std.mem.sliceAsBytes(queries));
+    @memcpy(s.hq.bytes[0 .. queries.len * 4], std.mem.sliceAsBytes(queries));
+    try s.dq.upload(0, s.hq.bytes[0 .. queries.len * 4]);
     try s.dring[l].upload((pos % swao.ring_rows) * 512 * 4, std.mem.asBytes(&cache[pos % swao.ring_rows]));
     try s.ds.upload(0, sinks[0..256]);
     try s.dr.upload(0, std.mem.asBytes(&rot));
@@ -584,7 +588,8 @@ fn attn(gp: *Gpu, state: *State, c: *const Cfg, l: usize, pos: usize, queries: *
     try args.add(@as(c_int, @intCast(comp.len)));
     try gpu.launch(gp.swa, .{ .grid = .{ .x = 64 }, .block = .{ .x = 256 } }, gp.s, &args);
     try gp.s.synchronize();
-    try s.dst.download(0, std.mem.sliceAsBytes(context));
+    try s.dst.download(0, s.hctx.bytes[0 .. context.len * 4]);
+    @memcpy(std.mem.sliceAsBytes(context), s.hctx.bytes[0 .. context.len * 4]);
     for (context) |*v| v.* = roundBF16(v.*);
 }
 
@@ -917,7 +922,7 @@ fn gateRoute(gp: *Gpu, lw: *const LayerW, xn: *const [H]f32, bufs: *RouteBufs, p
 
 // One tf_ds41_expert_gather6 launch per layer (gate, up, swiglu, down and the six-way sum) instead of
 // 6 experts x [gate, up, swiglu, down] + reduce6 = 19 launches; false restores that path in one line.
-const expert_fusion = true;
+const expert_fusion = false;
 
 fn experts(gp: *Gpu, a: std.mem.Allocator, f: std.Io.File, io: std.Io, lw: *const LayerW, layer: usize, xn: *const [H]f32, picks: [K]u16, bufs: *RouteBufs, cache: *ExpCache, out: *[H]f32) !void {
     try bufs.dx.upload(0, std.mem.asBytes(xn));
@@ -1167,6 +1172,8 @@ fn runBody(init: std.process.Init) !void {
             .dctx = try Buffer.alloc(&gp.r, 64 * KV * 4),
             .dmid = try Buffer.alloc(&gp.r, 8192 * 4),
             .dring = undefined,
+            .hq = try HostBuffer.alloc(&gp.r, 64 * 512 * 4),
+            .hctx = try HostBuffer.alloc(&gp.r, 64 * 512 * 4),
         };
         for (0..40) |l| scr.dring[l] = try Buffer.alloc(&gp.r, swao.ring_rows * 512 * 4);
         g_scr = scr;
