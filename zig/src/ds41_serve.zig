@@ -14,6 +14,90 @@ const vq = @import("families/deepseek_v41/vq_v2.zig");
 const sparse = @import("families/deepseek_v41/vq_sparse_reader.zig");
 const swao = @import("families/deepseek_v41/hip_swa_oracle.zig");
 const en = @import("ds41_seq_engram.zig");
+const engdata = @import("ds41_engram_input");
+
+const enI = 6144;
+const enO = 5 * H;
+var g_lut: [256]f32 = undefined;
+var g_lut_ready = false;
+var g_wkv: [40]?[]u8 = @splat(null);
+var g_wkv_dev: [40]?Buffer = @splat(null);
+var g_eng_rows: ?Buffer = null;
+var g_dense: ?Buffer = null;
+
+fn fp8Lut() *const [256]f32 {
+    if (!g_lut_ready) {
+        for (0..256) |b| {
+            const bb: u8 = @intCast(b);
+            const e = (bb >> 3) & 15;
+            const m = bb & 7;
+            const sign: f32 = if (bb >= 128) -1 else 1;
+            g_lut[b] = if (e == 15 and m == 7) 0 else if (e == 0)
+                sign * @as(f32, @floatFromInt(m)) / 512
+            else
+                sign * std.math.ldexp(@as(f32, 1 + @as(f32, @floatFromInt(m)) / 8), @as(i32, e) - 7);
+        }
+        g_lut_ready = true;
+    }
+    return &g_lut;
+}
+
+fn bf16Of(z: u16) f32 {
+    return @bitCast(@as(u32, z) << 16);
+}
+
+/// Engram gate with the same arithmetic and rounding as ds41_seq_engram.apply, but the
+/// fp8 values come from a 256-entry LUT and the layer's WKV tensor is read once per process.
+fn engramFast(a: std.mem.Allocator, gp: *Gpu, f: std.Io.File, io: std.Io, d: *const g.Document, layer: usize, streams: *[4][H]f32, hist: *en.History, token: u32) !void {
+    const rows = try engdata.readToken(.{
+        .parts = "C:\\models\\ds41\\deepseek-engram\\model-00047-of-00048.safetensors.parts",
+        .receipt = "C:\\models\\ds41\\deepseek-engram\\model-00047-of-00048.segments-verified.json",
+        .map = "C:\\tf-rocm\\wake\\ds41-token-map-1017\\engram-token-map.bin",
+    }, io, a, layer, hist, token);
+    var name: [80]u8 = undefined;
+    const w = try tensor(d, try std.fmt.bufPrint(&name, "blk.{d}.engram_wkv.weight", .{layer}), .fp8_byte, &.{ enI, enO }, (enI * enO) + (enI / 32) * (enO / 32));
+    if (g_wkv[layer] == null) {
+        const buf = try a.alloc(u8, w.len);
+        try readExact(f, io, buf, d.data_offset + w.offset);
+        g_wkv[layer] = buf;
+    }
+    if (g_wkv_dev[layer] == null) {
+        const buf = try a.alloc(u8, w.len);
+        defer a.free(buf);
+        try readExact(f, io, buf, d.data_offset + w.offset);
+        g_wkv_dev[layer] = try Buffer.fromHost(&gp.r, buf);
+    }
+    const dense = try a.alloc(f32, enO);
+    defer a.free(dense);
+    try g_eng_rows.?.upload(0, std.mem.sliceAsBytes(&rows));
+    var ea: gpu.Args = .{};
+    try ea.add(g_wkv_dev[layer].?.base());
+    try ea.add(g_eng_rows.?.base());
+    try ea.add(g_dense.?.base());
+    try ea.add(@as(c_int, enI));
+    try ea.add(@as(c_int, enO));
+    try gpu.launch(gp.eng_proj, .{ .grid = .{ .x = @intCast((enO + 255) / 256) }, .block = .{ .x = 256 } }, gp.s, &ea);
+    try gp.s.synchronize();
+    try g_dense.?.download(0, std.mem.sliceAsBytes(dense));
+    for (streams, 0..) |*lane, c| {
+        const key = dense[c * H ..][0..H];
+        var hh: f64 = 0;
+        var kk: f64 = 0;
+        var hk: f64 = 0;
+        for (lane, key) |u, v| {
+            hh += @as(f64, u) * u;
+            kk += @as(f64, v) * v;
+            hk += @as(f64, u) * v;
+        }
+        const dot = hk / @sqrt((hh / H + 1e-20) * (kk / H + 1e-20) * H);
+        const mag = @sqrt(@max(@abs(dot), 1e-6));
+        const gate = 1 / (1 + @exp(if (dot >= 0) -mag else mag));
+        for (lane, dense[4 * H ..]) |*u, v| {
+            const z = roundBF16(@floatCast(@as(f64, u.*) + gate * v));
+            u.* = z;
+        }
+    }
+}
 const hip = @import("hip/runtime.zig");
 const Context = @import("hip/context.zig").Context;
 const Module = @import("hip/module.zig").Module;
@@ -48,20 +132,24 @@ const LayerW = struct {
     su: Buffer,
     sd: Buffer,
     gate: Buffer,
-    bias: Buffer,
     an: []u8,
     qn: []u8,
     kn: []u8,
     fnr: []u8,
     sinks: []u8,
     hc_a: []u8,
+    hc_ar: []f32,
+    bias_host: []f32,
     hc_as: []u8,
     hc_ab: []u8,
     hc_f: []u8,
+    hc_fr: []f32,
     hc_fs: []u8,
     hc_fb: []u8,
     bank_base: u64,
     bank_len: usize,
+    bank: ?Buffer,
+    bank_hdr: [sparse.header_bytes]u8,
     comp_kv: ?Buffer = null,
     comp_gate: ?Buffer = null,
     comp_norm: ?[]u8 = null,
@@ -103,7 +191,10 @@ fn readExact(f: std.Io.File, io: std.Io, data: []u8, offset: u64) !void {
 }
 fn tensor(d: *const g.Document, key: []const u8, kind: g.TensorKind, shape: []const u64, size: usize) !g.Tensor {
     const t = d.getTensor(key) orelse return error.MissingTensor;
-    if (t.kind != kind or t.rank != shape.len or t.len != size or !std.mem.eql(u64, t.shape[0..t.rank], shape)) return error.BadTensorGeometry;
+    if (t.kind != kind or t.rank != shape.len or t.len != size or !std.mem.eql(u64, t.shape[0..t.rank], shape)) {
+        std.debug.print("geom {s}: kind {s}/{s} rank {d}/{d} len {d}/{d}\n", .{ key, @tagName(t.kind), @tagName(kind), t.rank, shape.len, t.len, size });
+        return error.BadTensorGeometry;
+    }
     return t;
 }
 fn scalar(b: []const u8, i: usize) f32 {
@@ -164,20 +255,43 @@ const Gpu = struct {
     reduce: Function,
     q4: Function,
     swa: Function,
+    eng_proj: Function,
+    rms: Function,
 
-    fn init(alloc: std.mem.Allocator, io: std.Io, dll: []const u8, seq_co: []const u8, swa_co: []const u8) !Gpu {
+    fn init(alloc: std.mem.Allocator, io: std.Io, dll: []const u8, seq_co: []const u8, swa_co: []const u8, q4_co: []const u8, kern_co: []const u8) !Gpu {
         var r = try hip.Runtime.openPath(dll);
         errdefer r.close();
+        std.debug.print("hl: runtime open\n", .{});
         var ctx = try Context.init(&r, 0);
+        std.debug.print("hl: context\n", .{});
         var name: [256]u8 = undefined;
         std.debug.print("GPU: {s}\n", .{try ctx.name(&name)});
-        const s = try Stream.init(&r);
+        const s = Stream.init(&r) catch |e| {
+            std.debug.print("hl: stream failed {s}\n", .{@errorName(e)});
+            return e;
+        };
         const seq = try std.Io.Dir.cwd().readFileAlloc(io, seq_co, alloc, .limited(64 << 20));
         defer alloc.free(seq);
         const swac = try std.Io.Dir.cwd().readFileAlloc(io, swa_co, alloc, .limited(16 << 20));
         defer alloc.free(swac);
-        const mod = try Module.load(&r, seq);
-        const smod = try Module.load(&r, swac);
+        const mod = Module.load(&r, seq) catch |e| {
+            std.debug.print("hl: seq module load failed {s}\n", .{@errorName(e)});
+            return e;
+        };
+        std.debug.print("hl: seq module ok\n", .{});
+        const smod = Module.load(&r, swac) catch |e| {
+            std.debug.print("hl: swa module load failed {s}\n", .{@errorName(e)});
+            return e;
+        };
+        std.debug.print("hl: swa module ok\n", .{});
+        const q4c = try std.Io.Dir.cwd().readFileAlloc(io, q4_co, alloc, .limited(16 << 20));
+        defer alloc.free(q4c);
+        const q4mod = try Module.load(&r, q4c);
+        std.debug.print("hl: q4 module ok\n", .{});
+        const kernc = try std.Io.Dir.cwd().readFileAlloc(io, kern_co, alloc, .limited(16 << 20));
+        defer alloc.free(kernc);
+        const kern = try Module.load(&r, kernc);
+        std.debug.print("hl: serve kernels ok\n", .{});
         return .{
             .r = r,
             .ctx = ctx,
@@ -187,26 +301,39 @@ const Gpu = struct {
             .proj = try mod.function("tf_dsv41_vq_v2_project"),
             .act = try mod.function("tf_dsv41_vq_v2_swiglu"),
             .reduce = try mod.function("tf_dsv41_vq_v2_reduce6"),
-            .q4 = try mod.function("tf_ds41_q4k_wave"),
+            .q4 = try q4mod.function("tf_ds41_q4k_wave"),
             .swa = try smod.function("tf_dsv41_swa_dense_f32"),
+            .eng_proj = try kern.function("tf_ds41_engram_project"),
+            .rms = try kern.function("tf_ds41_rms_norm_f32"),
         };
     }
 };
 
+const Scratch = struct {
+    dx: Buffer,
+    dy: Buffer,
+    dq: Buffer,
+    ds: Buffer,
+    dr: Buffer,
+    dc: Buffer,
+    dst: Buffer,
+    dring: [40]Buffer,
+};
+var g_scr: ?Scratch = null;
+var g_prof: [6]i64 = @splat(0); // engram, attn, route, experts, finish, head
+
 fn launchQ4At(gp: *Gpu, waddr: u64, x: []const f32, y: []f32) !void {
-    var dx = try Buffer.fromHost(&gp.r, std.mem.sliceAsBytes(x));
-    defer dx.free();
-    var dy = try Buffer.alloc(&gp.r, y.len * 4);
-    defer dy.free();
+    const s = &g_scr.?;
+    try s.dx.upload(0, std.mem.sliceAsBytes(x));
     var args: gpu.Args = .{};
     try args.add(waddr);
-    try args.add(dx.base());
-    try args.add(dy.base());
+    try args.add(s.dx.base());
+    try args.add(s.dy.base());
     try args.add(@as(u32, @intCast(x.len)));
     try args.add(@as(u32, @intCast(y.len)));
     try gpu.launch(gp.q4, .{ .grid = .{ .x = @intCast((y.len + 7) / 8) }, .block = .{ .x = 256 } }, gp.s, &args);
     try gp.s.synchronize();
-    try dy.download(0, std.mem.sliceAsBytes(y));
+    try s.dy.download(0, std.mem.sliceAsBytes(y));
 }
 fn launchQ4(gp: *Gpu, w: Buffer, x: []const f32, y: []f32) !void {
     try launchQ4At(gp, w.base(), x, y);
@@ -264,7 +391,7 @@ fn loadLayer(a: std.mem.Allocator, f: std.Io.File, io: std.Io, d: *const g.Docum
     const sgt = try tensor(d, try layerNames(&key, l, "ffn_gate_shexp.weight"), .q4_k, &.{ H, MID }, MID * stride);
     const sut = try tensor(d, try layerNames(&key, l, "ffn_up_shexp.weight"), .q4_k, &.{ H, MID }, MID * stride);
     const sdt = try tensor(d, try layerNames(&key, l, "ffn_down_shexp.weight"), .q4_k, &.{ MID, H }, H * (MID / BB * NB));
-    const gatet = try tensor(d, try layerNames(&key, l, "ffn_gate_inp.weight"), .bf16, &.{ E, H }, E * H * 2);
+    const gatet = try tensor(d, try layerNames(&key, l, "ffn_gate_inp.weight"), .bf16, &.{ H, E }, E * H * 2);
     const bank = d.getTensor(try layerNames(&key, l, "ffn_exps_vq.blob")) orelse return error.MissingTensor;
     if (bank.kind != .vq_blob) return error.BadTensorGeometry;
 
@@ -294,12 +421,6 @@ fn loadLayer(a: std.mem.Allocator, f: std.Io.File, io: std.Io, d: *const g.Docum
             defer a.free(bytes);
             break :blk try Buffer.fromHost(&gp.r, bytes);
         },
-        .bias = blk: {
-            const biast = try tensor(d, try layerNames(&key, l, "exp_probs_b.bias"), .f32, &.{E}, E * 4);
-            const bytes = try readAlloc(a, f, io, b + biast.offset, biast.len);
-            defer a.free(bytes);
-            break :blk try Buffer.fromHost(&gp.r, bytes);
-        },
         .an = try readAlloc(a, f, io, b + an.offset, an.len),
         .qn = try readAlloc(a, f, io, b + qn.offset, qn.len),
         .kn = try readAlloc(a, f, io, b + kn.offset, kn.len),
@@ -309,11 +430,49 @@ fn loadLayer(a: std.mem.Allocator, f: std.Io.File, io: std.Io, d: *const g.Docum
         .hc_as = try readAlloc(a, f, io, b + hcas.offset, hcas.len),
         .hc_ab = try readAlloc(a, f, io, b + hcab.offset, hcab.len),
         .hc_f = try readAlloc(a, f, io, b + hcf.offset, hcf.len),
+        .hc_ar = blk: {
+            const raw = try readAlloc(a, f, io, b + hca.offset, hca.len);
+            defer a.free(raw);
+            const out = try a.alloc(f32, 24 * 4 * H);
+            for (0..24 * 4 * H) |i| out[i] = roundBF16(scalar(raw, i));
+            break :blk out;
+        },
+        .hc_fr = blk: {
+            const raw = try readAlloc(a, f, io, b + hcf.offset, hcf.len);
+            defer a.free(raw);
+            const out = try a.alloc(f32, 24 * 4 * H);
+            for (0..24 * 4 * H) |i| out[i] = roundBF16(scalar(raw, i));
+            break :blk out;
+        },
+        .bias_host = blk: {
+            const biast = try tensor(d, try layerNames(&key, l, "exp_probs_b.bias"), .f32, &.{E}, E * 4);
+            const raw = try readAlloc(a, f, io, b + biast.offset, biast.len);
+            defer a.free(raw);
+            const out = try a.alloc(f32, E);
+            for (0..E) |i| out[i] = scalar(raw, i);
+            break :blk out;
+        },
         .hc_fs = try readAlloc(a, f, io, b + hcfs.offset, hcfs.len),
         .hc_fb = try readAlloc(a, f, io, b + hcfb.offset, hcfb.len),
         .bank_base = b + bank.offset,
         .bank_len = bank.len,
+        .bank = undefined,
+        .bank_hdr = undefined,
     };
+    if (l < stream_from) {
+        try readExact(f, io, &lw.bank_hdr, b + bank.offset);
+        const buf = try Buffer.alloc(&gp.r, bank.len);
+        lw.bank = buf;
+        const chunk = try a.alloc(u8, 64 << 20);
+        defer a.free(chunk);
+        var off: usize = 0;
+        while (off < bank.len) {
+            const n = @min(chunk.len, bank.len - off);
+            try readExact(f, io, chunk[0..n], b + bank.offset + off);
+            try buf.upload(off, chunk[0..n]);
+            off += n;
+        }
+    }
     const ratio = c.compressRatio(@intCast(l));
     const kvsrc = c.kvSource(@intCast(l));
     if (ratio != 0 and kvsrc != null and kvsrc.? == @as(u32, @intCast(l))) {
@@ -343,33 +502,24 @@ fn attn(gp: *Gpu, state: *State, c: *const Cfg, l: usize, pos: usize, queries: *
     var key = kv.*;
     swao.rotateTail(&key, rot, false);
     const cache = try state.appendWindow(l, pos, key);
-    var dq = try Buffer.fromHost(&gp.r, std.mem.sliceAsBytes(queries));
-    defer dq.free();
-    var dk = try Buffer.alloc(&gp.r, swao.ring_rows * 512 * 4);
-    defer dk.free();
-    const first = pos -| (swao.window - 1);
-    for (first..pos + 1) |i| try dk.upload((i % swao.ring_rows) * 512 * 4, std.mem.asBytes(&cache[i % swao.ring_rows]));
-    var ds = try Buffer.fromHost(&gp.r, sinks[0..256]);
-    defer ds.free();
-    var dr = try Buffer.fromHost(&gp.r, std.mem.asBytes(&rot));
-    defer dr.free();
-    var dc = try Buffer.alloc(&gp.r, @max(comp.len, 1) * 512 * 4);
-    defer dc.free();
-    if (comp.len > 0) try dc.upload(0, std.mem.sliceAsBytes(comp));
-    var dst = try Buffer.alloc(&gp.r, 64 * KV * 4);
-    defer dst.free();
+    const s = &g_scr.?;
+    try s.dq.upload(0, std.mem.sliceAsBytes(queries));
+    try s.dring[l].upload((pos % swao.ring_rows) * 512 * 4, std.mem.asBytes(&cache[pos % swao.ring_rows]));
+    try s.ds.upload(0, sinks[0..256]);
+    try s.dr.upload(0, std.mem.asBytes(&rot));
+    if (comp.len > 0) try s.dc.upload(0, std.mem.sliceAsBytes(comp));
     var args: gpu.Args = .{};
-    try args.add(dq.base());
-    try args.add(dk.base());
-    try args.add(ds.base());
-    try args.add(dr.base());
+    try args.add(s.dq.base());
+    try args.add(s.dring[l].base());
+    try args.add(s.ds.base());
+    try args.add(s.dr.base());
     try args.add(@as(c_int, @intCast(pos)));
-    try args.add(dst.base());
-    try args.add(dc.base());
+    try args.add(s.dst.base());
+    try args.add(s.dc.base());
     try args.add(@as(c_int, @intCast(comp.len)));
     try gpu.launch(gp.swa, .{ .grid = .{ .x = 64 }, .block = .{ .x = 256 } }, gp.s, &args);
     try gp.s.synchronize();
-    try dst.download(0, std.mem.sliceAsBytes(context));
+    try s.dst.download(0, std.mem.sliceAsBytes(context));
     for (context) |*v| v.* = roundBF16(v.*);
 }
 
@@ -387,7 +537,7 @@ fn oaOb(gp: *Gpu, lw: *const LayerW, context: *const [64 * KV]f32, out: *[H]f32)
     for (out) |*v| v.* = roundBF16(v.*);
 }
 
-fn makeMix(comptime T: type, residual: *const [4][H]f32, w: []const u8, scale: []const u8, bias: []const u8, eps: f32, stable: bool) !struct { pre: [4]T, post: [4]T, c: [4][4]T } {
+fn makeMix(comptime T: type, residual: *const [4][H]f32, w: []const f32, scale: []const u8, bias: []const u8, eps: f32, stable: bool) !struct { pre: [4]T, post: [4]T, c: [4][4]T } {
     var m: [24]T = undefined;
     var ss: T = 0;
     if (stable and T == f32) {
@@ -411,7 +561,7 @@ fn makeMix(comptime T: type, residual: *const [4][H]f32, w: []const u8, scale: [
         var dot: T = 0;
         if (stable and T == f32) {
             var chunks: [32]T = @splat(0);
-            for (0..4 * H) |i| chunks[i % 32] = @mulAdd(T, @as(T, roundBF16(scalar(w, j * 4 * H + i))), @as(T, residual[i / H][i % H]), chunks[i % 32]);
+            for (0..4 * H) |i| chunks[i % 32] = @mulAdd(T, @as(T, w[j * 4 * H + i]), @as(T, residual[i / H][i % H]), chunks[i % 32]);
             var s1: usize = 16;
             while (s1 > 0) {
                 for (0..s1) |k| chunks[k] += chunks[k + s1];
@@ -419,7 +569,7 @@ fn makeMix(comptime T: type, residual: *const [4][H]f32, w: []const u8, scale: [
             }
             dot = chunks[0];
         } else {
-            for (0..4 * H) |i| dot = @mulAdd(T, @as(T, roundBF16(scalar(w, j * 4 * H + i))), @as(T, residual[i / H][i % H]), dot);
+            for (0..4 * H) |i| dot = @mulAdd(T, @as(T, w[j * 4 * H + i]), @as(T, residual[i / H][i % H]), dot);
         }
         v.* = dot * inv;
     }
@@ -517,7 +667,7 @@ const Stage = struct { xn: [H]f32, streams: [4][H]f32 };
 const BlockOut = struct { streams: [4][H]f32, pre: [4]f64 };
 
 fn attnMerge(l: usize, out: *const [H]f32, residual: *const [4][H]f32, lw: *const LayerW, eps: f32) !Stage {
-    const m = try makeMix(f32, residual, lw.hc_a, lw.hc_as, lw.hc_ab, eps, l >= 2);
+    const m = try makeMix(f32, residual, lw.hc_ar, lw.hc_as, lw.hc_ab, eps, l >= 2);
     var collapsed: [H]f32 = @splat(0);
     var streams: [4][H]f32 = undefined;
     for (0..4) |k| {
@@ -553,7 +703,7 @@ fn finishBlock(lw: *const LayerW, gp: *Gpu, stage: *const Stage, routed: *const 
     var h: [24]f64 = undefined;
     for (&h, 0..) |*v, k| {
         var acc: f64 = 0;
-        for (flat[0 .. 4 * H], 0..) |x, j| acc += @as(f64, x) * roundBF16(scalar(lw.hc_f, k * 4 * H + j));
+        for (flat[0 .. 4 * H], 0..) |x, j| acc += @as(f64, x) * lw.hc_fr[k * 4 * H + j];
         v.* = acc * inv;
     }
     const he = 1e-6;
@@ -610,6 +760,17 @@ const RouteBufs = struct {
     out: Buffer,
 };
 
+fn routeScore(z: f32) f64 {
+    const zd: f64 = z;
+    const e = @exp(@min(zd, 20));
+    return @sqrt(if (zd > 20) zd else if (zd < -10) e - 0.5 * e * e else @log(1 + e));
+}
+
+fn lwbias(gp: *Gpu, lw: *const LayerW, out: *[E]f32) !void {
+    _ = gp;
+    try lw.bias.download(0, std.mem.asBytes(out));
+}
+
 fn gateRoute(gp: *Gpu, lw: *const LayerW, xn: *const [H]f32, bufs: *RouteBufs, picks: *[K]u16, coeff: *[K]f32) !void {
     try bufs.dx.upload(0, std.mem.asBytes(xn));
     try bufs.df.upload(0, &.{0});
@@ -619,46 +780,66 @@ fn gateRoute(gp: *Gpu, lw: *const LayerW, xn: *const [H]f32, bufs: *RouteBufs, p
     try ga.add(bufs.dl.base());
     try ga.add(@as(u32, 1));
     try gpu.launch(gp.gate_f, .{ .grid = .{ .x = 6 }, .block = .{ .x = 64 } }, gp.s, &ga);
-    var ra: gpu.Args = .{};
-    try ra.add(bufs.dl.base());
-    try ra.add(lw.bias.base());
-    try ra.add(lw.bias.base());
-    try ra.add(bufs.df.base());
-    try ra.add(@as(c_int, 1));
-    try ra.add(@as(c_int, K));
-    try ra.add(@as(f32, 1.5));
-    try ra.add(@as(f32, 1e-20));
-    try ra.add(bufs.ids.base());
-    try ra.add(bufs.coeff.base());
-    try ra.add(@as(c_int, 0));
-    try gpu.launch(gp.route_f, .{ .grid = .{ .x = 1 }, .block = .{ .x = 256 } }, gp.s, &ra);
     try gp.s.synchronize();
-    var raw: [K]i32 = undefined;
-    try bufs.ids.download(0, std.mem.asBytes(&raw));
-    for (picks, raw) |*p, v| p.* = std.math.cast(u16, v) orelse return error.BadExpert;
-    try bufs.coeff.download(0, std.mem.asBytes(coeff));
+    // Host-exact selection over the 384 gate logits (the GPU route's ties diverge from the
+    // verified oracle; the oracle itself keeps this host correction). 1.5 KB down, 384 f64 ops.
+    var z: [E]f32 = undefined;
+    try bufs.dl.download(0, std.mem.asBytes(&z));
+    var keys: [E]f64 = undefined;
+    for (z, lw.bias_host, 0..) |v, bv, i| keys[i] = routeScore(v) + bv;
+    var mass: f64 = 0;
+    var chosen: [K]u16 = undefined;
+    var chosen_key: [K]f64 = undefined;
+    for (0..K) |t| {
+        var top: usize = 0;
+        for (keys, 0..) |v, i| if (v > keys[top]) {
+            top = i;
+        };
+        if (!std.math.isFinite(keys[top])) return error.InvalidRouteScore;
+        chosen[t] = @intCast(top);
+        chosen_key[t] = keys[top];
+        mass += routeScore(z[top]);
+        keys[top] = -std.math.inf(f64);
+    }
+    if (mass <= 0) return error.InvalidRouteScore;
+    for (chosen, 0..) |id, t| {
+        picks[t] = id;
+        coeff[t] = @floatCast(routeScore(z[id]) * 1.5 / (mass + 1e-20));
+    }
 }
 
 fn experts(gp: *Gpu, a: std.mem.Allocator, f: std.Io.File, io: std.Io, lw: *const LayerW, layer: usize, xn: *const [H]f32, picks: [K]u16, bufs: *RouteBufs, cache: *ExpCache, out: *[H]f32) !void {
-    var reader = try sparse.Reader.init(f, io, exact_bytes, lw.bank_base, lw.bank_len, @intCast(layer), picks);
+    try bufs.dx.upload(0, std.mem.asBytes(xn));
     const staging = try a.alloc(u8, sparse.max_projection_bytes);
     defer a.free(staging);
-    try bufs.dx.upload(0, std.mem.asBytes(xn));
+    var reader: ?sparse.Reader = null;
+    var plan: [6]vq.ExpertRead = undefined;
+    if (lw.bank) |bank| {
+        plan = try vq.backboneReadPlan(&lw.bank_hdr, lw.bank_len, lw.bank_len, @intCast(layer), picks);
+        _ = bank;
+    } else {
+        reader = try sparse.Reader.init(f, io, exact_bytes, lw.bank_base, lw.bank_len, @intCast(layer), picks);
+    }
     for (picks, 0..) |expert, k| {
         for ([_]vq.Projection{ .gate, .up, .down }, 0..) |proj, pi| {
-            const payload = try reader.readProjection(k, proj, staging);
-            const key = (@as(u64, layer) << 32) | (@as(u64, expert) << 2) | pi;
-            const b = try cache.get(a, gp, key, payload);
+            const waddr = if (lw.bank) |bank|
+                try bank.address(plan[k].windows[pi].offset)
+            else blk: {
+                const payload = try reader.?.readProjection(k, proj, staging);
+                const key = (@as(u64, layer) << 32) | (@as(u64, expert) << 2) | pi;
+                const b = try cache.get(a, gp, key, payload);
+                break :blk b.base();
+            };
             var pa: gpu.Args = .{};
             if (proj == .gate) {
-                try pa.add(b.base());
+                try pa.add(waddr);
                 try pa.add(@as(u32, MID));
                 try pa.add(@as(u32, H));
                 try pa.add(bufs.dx.base());
                 try pa.add(bufs.exp_g.base());
                 try gpu.launch(gp.proj, .{ .grid = .{ .x = MID / 64 }, .block = .{ .x = 64 } }, gp.s, &pa);
             } else if (proj == .up) {
-                try pa.add(b.base());
+                try pa.add(waddr);
                 try pa.add(@as(u32, MID));
                 try pa.add(@as(u32, H));
                 try pa.add(bufs.dx.base());
@@ -671,7 +852,7 @@ fn experts(gp: *Gpu, a: std.mem.Allocator, f: std.Io.File, io: std.Io, lw: *cons
                 try aa.add(@as(u32, MID));
                 try gpu.launch(gp.act, .{ .grid = .{ .x = MID / 64 }, .block = .{ .x = 64 } }, gp.s, &aa);
             } else {
-                try pa.add(b.base());
+                try pa.add(waddr);
                 try pa.add(@as(u32, H));
                 try pa.add(@as(u32, MID));
                 try pa.add(bufs.exp_mid.base());
@@ -690,7 +871,9 @@ fn experts(gp: *Gpu, a: std.mem.Allocator, f: std.Io.File, io: std.Io, lw: *cons
     try bufs.out.download(0, std.mem.asBytes(out));
 }
 
-var g_expcache: ExpCache = .{ .limit = 40 << 30 };
+var g_expcache: ExpCache = .{ .limit = 6 << 30 };
+const stream_from: usize = 40;
+const skip_engram = false;
 
 fn forwardToken(a: std.mem.Allocator, gp: *Gpu, f: std.Io.File, io: std.Io, d: *const g.Document, c: *const Cfg, lws: []const LayerW, state: *State, hist: *[2]en.History, pos: usize, token: u32, bufs: *RouteBufs, head: Buffer, head_norm: []const u8, emb_base: u64) !u32 {
     var prior_streams: [4][H]f32 = undefined;
@@ -714,9 +897,12 @@ fn forwardToken(a: std.mem.Allocator, gp: *Gpu, f: std.Io.File, io: std.Io, d: *
         for (&queries) |*v| v.* = roundBF16(v.*);
         var context: [64 * KV]f32 = undefined;
         try attn(gp, state, c, 0, pos, &queries, &kvr, lw.sinks, &.{}, &context);
+        if (pos == 0) std.debug.print("d0: attn ok\n", .{});
         var out: [H]f32 = undefined;
         try oaOb(gp, lw, &context, &out);
+        if (pos == 0) std.debug.print("d0: oaOb ok\n", .{});
         const stage = try attnMerge(0, &out, &layer_input, lw, 1e-20);
+        if (pos == 0) std.debug.print("d0: merge ok\n", .{});
         var zero: [H]f32 = @splat(0);
         const bo = try finishBlock(lw, gp, &stage, &zero);
         prior_streams = bo.streams;
@@ -725,7 +911,13 @@ fn forwardToken(a: std.mem.Allocator, gp: *Gpu, f: std.Io.File, io: std.Io, d: *
     var layer: usize = 1;
     while (layer < 40) : (layer += 1) {
         const lw = &lws[layer];
-        if (c.isEngram(@intCast(layer))) try en.apply(f, io, a, d, layer, &prior_streams, &hist[if (layer == 1) 0 else 1], token);
+        var tp = nowMs();
+        if (c.isEngram(@intCast(layer)) and !skip_engram) engramFast(a, gp, f, io, d, layer, &prior_streams, &hist[if (layer == 1) 0 else 1], token) catch |e| {
+            std.debug.print("engram layer {d} GPU failed: {s}\n", .{ layer, @errorName(e) });
+            try en.apply(f, io, a, d, layer, &prior_streams, &hist[if (layer == 1) 0 else 1], token);
+        };
+        g_prof[0] += nowMs() - tp;
+        tp = nowMs();
         var row: [H]f32 = undefined;
         for (&row, 0..) |*v, j| {
             var s: f64 = 0;
@@ -740,7 +932,8 @@ fn forwardToken(a: std.mem.Allocator, gp: *Gpu, f: std.Io.File, io: std.Io, d: *
         try norm(&q, lw.qn, 1e-20);
         try norm(&kvr, lw.kn, 1e-20);
         const ratio = c.compressRatio(@intCast(layer));
-        var comp_slice: [MAXPOS]Row = undefined;
+        const comp_slice = try a.alloc(Row, MAXPOS);
+        defer a.free(comp_slice);
         var comp_len: usize = 0;
         if (ratio != 0) {
             const src = c.kvSource(@intCast(layer)) orelse return error.MissingCompressedPool;
@@ -759,12 +952,19 @@ fn forwardToken(a: std.mem.Allocator, gp: *Gpu, f: std.Io.File, io: std.Io, d: *
         var out: [H]f32 = undefined;
         try oaOb(gp, lw, &context, &out);
         const stage = try attnMerge(layer, &out, &prior_streams, lw, 1e-20);
+        g_prof[1] += nowMs() - tp;
+        tp = nowMs();
         var picks: [K]u16 = undefined;
         var coeff: [K]f32 = undefined;
         try gateRoute(gp, lw, &stage.xn, bufs, &picks, &coeff);
+        g_prof[2] += nowMs() - tp;
+        tp = nowMs();
         var routed: [H]f32 = undefined;
         try experts(gp, a, f, io, lw, layer, &stage.xn, picks, bufs, &g_expcache, &routed);
+        g_prof[3] += nowMs() - tp;
+        tp = nowMs();
         const bo = try finishBlock(lw, gp, &stage, &routed);
+        g_prof[4] += nowMs() - tp;
         prior_streams = bo.streams;
         prior_pre = bo.pre;
     }
@@ -781,8 +981,11 @@ fn forwardToken(a: std.mem.Allocator, gp: *Gpu, f: std.Io.File, io: std.Io, d: *
         const w: f32 = @bitCast(std.mem.readInt(u32, head_norm[j * 4 ..][0..4], .little));
         v.* = roundBF16(@floatCast(@as(f64, v.*) * w * inv));
     }
-    var logits: [V]f32 = undefined;
-    try launchQ4(gp, head, &row, &logits);
+    const tp2 = nowMs();
+    const logits = try a.alloc(f32, V);
+    defer a.free(logits);
+    try launchQ4(gp, head, &row, logits);
+    g_prof[5] += nowMs() - tp2;
     var best: f32 = -std.math.inf(f32);
     var idx: usize = 0;
     for (logits, 0..) |v, j| if (v > best) {
@@ -803,6 +1006,19 @@ fn sourceSlot(l: u32) !usize {
 }
 
 pub fn main(init: std.process.Init) !void {
+    var res: ?anyerror = null;
+    const t = try std.Thread.spawn(.{ .stack_size = 256 << 20 }, workerMain, .{ init, &res });
+    t.join();
+    if (res) |e| return e;
+}
+
+fn workerMain(init: std.process.Init, res: *?anyerror) void {
+    if (runBody(init)) |_| {} else |e| {
+        res.* = e;
+    }
+}
+
+fn runBody(init: std.process.Init) !void {
     const a = init.gpa;
     const io = init.io;
     const args = try init.minimal.args.toSlice(a);
@@ -813,10 +1029,25 @@ pub fn main(init: std.process.Init) !void {
     const swa_co = args[4];
     const tok_path = args[5];
     const budget = try std.fmt.parseUnsigned(usize, args[6], 10);
-    _ = args[7];
 
     const t0 = nowMs();
-    var gp = try Gpu.init(a, io, dll, seq_co, swa_co);
+    var gp = try Gpu.init(a, io, dll, seq_co, swa_co, args[7], "tf-dsv41-serve-kernels-gfx1151.co");
+    {
+        var scr: Scratch = .{
+            .dx = try Buffer.alloc(&gp.r, 8192 * 4),
+            .dy = try Buffer.alloc(&gp.r, V * 4),
+            .dq = try Buffer.alloc(&gp.r, 64 * KV * 4),
+            .ds = try Buffer.alloc(&gp.r, 256),
+            .dr = try Buffer.alloc(&gp.r, 256),
+            .dc = try Buffer.alloc(&gp.r, MAXPOS * 512 * 4),
+            .dst = try Buffer.alloc(&gp.r, 64 * KV * 4),
+            .dring = undefined,
+        };
+        for (0..40) |l| scr.dring[l] = try Buffer.alloc(&gp.r, swao.ring_rows * 512 * 4);
+        g_scr = scr;
+        g_eng_rows = try Buffer.alloc(&gp.r, enI * 2);
+        g_dense = try Buffer.alloc(&gp.r, enO * 4);
+    }
     const f = try std.Io.Dir.cwd().openFile(io, model_path, .{});
     defer f.close(io);
     const len = try f.length(io);
@@ -829,8 +1060,16 @@ pub fn main(init: std.process.Init) !void {
     const cfg_json = @embedFile("families/deepseek_v41/fixtures/flash1017-config.json");
     const c = try Cfg.parseMetadata(a, cfg_json);
 
+    {
+        const m = try gp.ctx.memInfo();
+        std.debug.print("pool before load: free {d:.1} GB / total {d:.1} GB\n", .{ @as(f64, @floatFromInt(m.free)) / 1e9, @as(f64, @floatFromInt(m.total)) / 1e9 });
+    }
     const lws = try a.alloc(LayerW, 40);
     for (0..40) |l| lws[l] = try loadLayer(a, f, io, &d, &gp, l, &c);
+    {
+        const m = try gp.ctx.memInfo();
+        std.debug.print("pool after load: free {d:.1} GB / total {d:.1} GB\n", .{ @as(f64, @floatFromInt(m.free)) / 1e9, @as(f64, @floatFromInt(m.total)) / 1e9 });
+    }
     const headt = try tensor(&d, "output.weight", .q4_k, &.{ H, V }, V * stride);
     const head = try uploadQ4(a, f, io, &gp, d.data_offset + headt.offset, headt.len);
     const hnorm = try tensor(&d, "output_norm.weight", .f32, &.{H}, H * 4);
@@ -864,7 +1103,8 @@ pub fn main(init: std.process.Init) !void {
     if (budget == 0 or count > MAXPOS) return error.ContextNotImplemented;
     std.debug.print("PROMPT_TOKEN_COUNT {d}, budget {d}\n", .{ ids1.len, budget });
 
-    var state: State = undefined;
+    const state = try a.create(State);
+    defer a.destroy(state);
     state.reset();
     var hist: [2]en.History = .{ .{}, .{} };
     var generated: std.ArrayList(u32) = .empty;
@@ -875,14 +1115,15 @@ pub fn main(init: std.process.Init) !void {
     for (0..count) |pos| {
         if (pos < ids1.len) token = ids1[pos];
         const ts = nowMs();
-        const next = try forwardToken(a, &gp, f, io, &d, &c, lws, &state, &hist, pos, token, &bufs, head, head_norm, d.data_offset + et.offset);
+        const next = try forwardToken(a, &gp, f, io, &d, &c, lws, state, &hist, pos, token, &bufs, head, head_norm, d.data_offset + et.offset);
         const dt = nowMs() - ts;
         if (pos + 1 < ids1.len) {
             tpre += dt;
         } else {
             tdec += dt;
         }
-        std.debug.print("pos {d} token {d} -> {d} ({d} ms)\n", .{ pos, token, next, dt });
+        std.debug.print("pos {d} token {d} -> {d} ({d} ms) [eng {d} attn {d} route {d} exp {d} fin {d} head {d}]\n", .{ pos, token, next, dt, g_prof[0], g_prof[1], g_prof[2], g_prof[3], g_prof[4], g_prof[5] });
+        g_prof = @splat(0);
         if (pos + 1 < ids1.len) continue;
         if (next == 1) break;
         try generated.append(a, next);

@@ -59,7 +59,9 @@ pub const Kind = enum(u32) {
             .iq4_nl => .{ .values = 32, .bytes = 18 },
             .iq4_xs => .{ .values = 256, .bytes = 136 },
             .mxfp4 => .{ .values = 32, .bytes = 17 },
-            .vq_blob, .fp8_byte => .{ .values = 1, .bytes = 1 },
+            .vq_blob => .{ .values = 1, .bytes = 1 },
+            // ggml type 44: 32x32-block FP8 (E4M3 codes with one UE8M0 scale per block).
+            .fp8_byte => .{ .values = 1024, .bytes = 1025 },
         };
     }
 };
@@ -110,6 +112,40 @@ pub const Tensor = struct {
             if (c.unsupported) |problem| problem.* = .{ .name = name, .kind = kind };
             return error.UnsupportedTensorType;
         };
+        const layout = out.kind.block();
+        if (out.shape[0] % layout.values != 0) return error.InvalidBlockShape;
+        const bytes = std.math.mul(u64, n / layout.values, layout.bytes) catch return error.TensorShapeOverflow;
+        out.len = std.math.cast(usize, bytes) orelse return error.TensorShapeOverflow;
+        out.offset = std.math.cast(usize, try c.int(u64)) orelse return error.TensorOffsetOverflow;
+        return out;
+    }
+
+    /// `read` with the DeepSeek-V4.1 checkpoint's extra kinds admitted: a rank-1 VQ expert blob and a
+    /// rank-2 32x32-block FP8 matrix. Everything else is refused exactly as `read` refuses it.
+    pub fn readFlavor(c: *meta.Cursor, ds41: bool) !Tensor {
+        const name = try c.string();
+        if (name.len == 0 or std.mem.indexOfScalar(u8, name, 0) != null) return error.InvalidTensorName;
+        const rank = try c.int(u32);
+        if (rank == 0 or rank > 4) return error.InvalidTensorRank;
+        var out: Tensor = .{ .name = name, .kind = undefined, .rank = @intCast(rank), .offset = 0, .len = 0 };
+        var n: u64 = 1;
+        for (out.shape[0..rank]) |*dim| {
+            dim.* = try c.int(u64);
+            if (dim.* == 0) return error.ZeroTensorDimension;
+            n = std.math.mul(u64, n, dim.*) catch return error.TensorShapeOverflow;
+        }
+        const kind = try c.int(u32);
+        out.kind = std.enums.fromInt(Kind, kind) orelse {
+            if (c.unsupported) |problem| problem.* = .{ .name = name, .kind = kind };
+            return error.UnsupportedTensorType;
+        };
+        if (!ds41 and (out.kind == .vq_blob or out.kind == .fp8_byte)) {
+            if (c.unsupported) |problem| problem.* = .{ .name = name, .kind = kind };
+            return error.UnsupportedTensorType;
+        }
+        if (out.kind == .vq_blob and rank != 1) return error.InvalidBlockShape;
+        if (out.kind == .fp8_byte and (rank != 2 or out.shape[0] % 32 != 0 or out.shape[1] % 32 != 0))
+            return error.InvalidBlockShape;
         const layout = out.kind.block();
         if (out.shape[0] % layout.values != 0) return error.InvalidBlockShape;
         const bytes = std.math.mul(u64, n / layout.values, layout.bytes) catch return error.TensorShapeOverflow;
