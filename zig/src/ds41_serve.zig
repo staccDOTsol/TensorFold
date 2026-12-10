@@ -853,14 +853,26 @@ fn finishBlock(lw: *const LayerW, gp: *Gpu, stage: *const Stage, routed: *const 
     try launchQ4(gp, lw.sd, &gt, &shared);
     for (&shared) |*v| v.* = roundBF16(v.*);
     const flat: [*]const f32 = @ptrCast(&stage.streams);
+    var flat64: [4 * H]f64 = undefined;
+    for (flat[0 .. 4 * H], 0..) |x, i| flat64[i] = x;
     var ss: f64 = 0;
-    for (flat[0 .. 4 * H]) |v| ss += @as(f64, v) * v;
+    for (flat64) |v| ss += v * v;
     const inv = 1 / @sqrt(ss / (4 * H) + 1e-20);
     var h: [24]f64 = undefined;
-    for (&h, 0..) |*v, k| {
-        var acc: f64 = 0;
-        for (flat[0 .. 4 * H], 0..) |x, j| acc += @as(f64, x) * lw.hc_fr[k * 4 * H + j];
-        v.* = acc * inv;
+    {
+        // 24 x 20480 f64 dots, 4 lanes at a time; reordered sums are safe because the result is bf16-rounded.
+        const Vd = @Vector(4, f64);
+        for (&h, 0..) |*v, k| {
+            var acc: Vd = @splat(0);
+            const wk = lw.hc_fr[k * 4 * H ..][0 .. 4 * H];
+            var j: usize = 0;
+            while (j + 4 <= 4 * H) : (j += 4) {
+                const a: Vd = flat64[j..][0..4].*;
+                const b: Vd = @floatCast(@as(@Vector(4, f32), wk[j..][0..4].*));
+                acc += a * b;
+            }
+            v.* = @reduce(.Add, acc) * inv;
+        }
     }
     const he = 1e-6;
     var pre: [4]f64 = undefined;
