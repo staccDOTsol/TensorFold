@@ -11,6 +11,27 @@ pub const History = eh.History;
 /// Process-lifetime caches. The serving worker asks for two rows a token (layers 1 and 14);
 /// re-opening a 101 GB shard and re-parsing the 1 MB token map per token WAS the Engram cost.
 var g_map: ?eh.TokenMap = null;
+
+/// Direct-mapped row cache: the engram gate reads 24 rows of 256 values per layer per token out of a
+/// 95 GB shard, and the hashed ids repeat heavily across tokens, so most reads hit RAM instead of disk.
+const Row = [256]u16;
+const CacheLine = struct { key: u64 = 0, val: Row = undefined };
+var g_rows: ?[]CacheLine = null;
+
+fn rowCache(a: std.mem.Allocator) ![]CacheLine {
+    if (g_rows == null) {
+        const n = 1 << 16;
+        const lines = try a.alloc(CacheLine, n);
+        for (lines) |*l| l.key = 0;
+        g_rows = lines;
+    }
+    return g_rows.?;
+}
+
+fn slotOf(lines: []CacheLine, key: u64) *CacheLine {
+    const h = (key *% 0x9E3779B97F4A7C15) >> 48;
+    return &lines[@intCast(h & (lines.len - 1))];
+}
 var g_r1: ?*Reader = null;
 var g_t1: ?Table = null;
 var g_t14: ?vendor.Table = null;
@@ -36,9 +57,19 @@ pub fn readToken(p: Paths, io: std.Io, a: std.mem.Allocator, layer: usize, histo
         }
         try eh.hashChunk(history, map, eh.layers[1], &.{token}, null, &ids);
         const table = &g_t14.?;
-        for (ids[0], 0..) |id, i| {
-            const raw = try table.row(id);
-            for (out[i * 256 ..][0..256], 0..) |*v, j| v.* = er.bf16(er.e4m3(raw.weight[j]) * er.scale(raw.scale[j / 32]));
+        const lines = try rowCache(a);
+        for (ids[0], 0..) |iid, i| {
+            const id: u64 = iid;
+            const key = (14 << 56) | id;
+            const slot = slotOf(lines, key);
+            if (slot.key != key) {
+                const raw = try table.row(id);
+                var tmp: Row = undefined;
+                for (&tmp, 0..) |*v, j| v.* = er.bf16(er.e4m3(raw.weight[j]) * er.scale(raw.scale[j / 32]));
+                slot.val = tmp;
+                slot.key = key;
+            }
+            out[i * 256 ..][0..256].* = slot.val;
         }
         return out;
     }
@@ -54,6 +85,16 @@ pub fn readToken(p: Paths, io: std.Io, a: std.mem.Allocator, layer: usize, histo
     }
     try eh.hashChunk(history, map, eh.layers[0], &.{token}, null, &ids);
     const table = &g_t1.?;
-    for (ids[0], 0..) |id, j| try table.row(id, out[j * 256 ..][0..256]);
+    const lines = try rowCache(a);
+    for (ids[0], 0..) |iid, j| {
+        const id: u64 = iid;
+        const key = (1 << 56) | id;
+        const slot = slotOf(lines, key);
+        if (slot.key != key) {
+            try table.row(id, &slot.val);
+            slot.key = key;
+        }
+        out[j * 256 ..][0..256].* = slot.val;
+    }
     return out;
 }
