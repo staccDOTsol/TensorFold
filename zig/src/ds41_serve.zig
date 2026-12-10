@@ -1174,7 +1174,11 @@ fn runBody(init: std.process.Init) !void {
         std.debug.print("pool before load: free {d:.1} GB / total {d:.1} GB\n", .{ @as(f64, @floatFromInt(m.free)) / 1e9, @as(f64, @floatFromInt(m.total)) / 1e9 });
     }
     const lws = try a.alloc(LayerW, 40);
-    for (0..40) |l| lws[l] = try loadLayer(a, f, io, &d, &gp, l, &c);
+    for (0..40) |l| {
+        lws[l] = try loadLayer(a, f, io, &d, &gp, l, &c);
+        const gpm = gp.ctx.memInfo() catch null;
+        if (gpm) |mm| std.debug.print("layer {d} ok: pool free {d:.2} GB\n", .{ l, @as(f64, @floatFromInt(mm.free)) / 1e9 }) else std.debug.print("layer {d} ok\n", .{l});
+    }
     {
         const m = try gp.ctx.memInfo();
         std.debug.print("pool after load: free {d:.1} GB / total {d:.1} GB\n", .{ @as(f64, @floatFromInt(m.free)) / 1e9, @as(f64, @floatFromInt(m.total)) / 1e9 });
@@ -1203,50 +1207,67 @@ fn runBody(init: std.process.Init) !void {
 
     var tokenizer = try tokmod.loadTokenizer(io, a, tok_path);
     defer tokenizer.deinit();
-    var inbuf: [8192]u8 = undefined;
+    var inbuf: [1 << 20]u8 = undefined;
     var stdin = std.Io.File.stdin().readerStreaming(io, &inbuf);
-    const prompt = try stdin.interface.allocRemaining(a, .limited(1 << 20));
-    defer a.free(prompt);
-    const ids1 = try tokenizer.encode(a, prompt);
-    defer a.free(ids1);
-    if (ids1.len == 0 or ids1[0] != 0 or std.mem.indexOfScalar(u32, ids1, 1) != null) return error.UnexpectedPromptEncoding;
-    const count = try std.math.add(usize, ids1.len, budget);
-    if (budget == 0 or count > MAXPOS) return error.ContextNotImplemented;
-    std.debug.print("PROMPT_TOKEN_COUNT {d}, budget {d}\n", .{ ids1.len, budget });
-
-    const state = try a.create(State);
-    defer a.destroy(state);
-    state.reset();
-    var hist: [2]en.History = .{ .{}, .{} };
-    var generated: std.ArrayList(u32) = .empty;
-    defer generated.deinit(a);
-    var token: u32 = 0;
-    var tpre: i64 = 0;
-    var tdec: i64 = 0;
-    for (0..count) |pos| {
-        if (pos < ids1.len) token = ids1[pos];
-        const ts = nowMs();
-        const next = try forwardToken(a, &gp, f, io, &d, &c, lws, state, &hist, pos, token, &bufs, head, head_norm, d.data_offset + et.offset);
-        const dt = nowMs() - ts;
-        if (pos + 1 < ids1.len) {
-            tpre += dt;
-        } else {
-            tdec += dt;
-        }
-        std.debug.print("pos {d} token {d} -> {d} ({d} ms) [eng {d} attn {d} route {d} exp {d} fin {d} head {d}] engbreak rt {d} kern {d} gate {d} n {d}\n", .{ pos, token, next, dt, g_prof[0], g_prof[1], g_prof[2], g_prof[3], g_prof[4], g_prof[5], g_prof[6], g_prof[7], g_prof[8], g_prof[9] });
-        g_prof = @splat(0);
-        if (pos + 1 < ids1.len) continue;
-        if (next == 1) break;
-        try generated.append(a, next);
-        if (generated.items.len == budget) break;
-        token = next;
-    }
-    if (generated.items.len == 0) return error.EmptyGeneration;
-    const text = try tokenizer.decode(a, generated.items, true);
-    defer a.free(text);
     var ob: [8192]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(io, &ob);
-    try stdout.interface.writeAll(text);
-    try stdout.interface.flush();
-    std.debug.print("\nprefill {d} ms, decode {d} ms, {d} tokens\n", .{ tpre, tdec, generated.items.len });
+    _ = budget;
+    // Serving loop: one request per line, "<budget> <prompt>" with the prompt's newlines sent
+    // as 0x01. Reply = the tokenizer's text, then the END sentinel, flushed per request.
+    while (true) {
+        const line = stdin.interface.takeDelimiterExclusive('\n') catch |e| switch (e) {
+            error.EndOfStream => break,
+            else => return e,
+        };
+        if (line.len == 0) continue;
+        const sp = std.mem.indexOfScalar(u8, line, ' ') orelse continue;
+        const req_budget = std.fmt.parseInt(usize, line[0..sp], 10) catch continue;
+        const prompt = line[sp + 1 ..];
+        for (prompt) |*ch| {
+            if (ch.* == 1) ch.* = '\n';
+        }
+        request: {
+            const ids1 = tokenizer.encode(a, prompt) catch break :request;
+            defer a.free(ids1);
+            if (ids1.len == 0 or ids1[0] != 0 or std.mem.indexOfScalar(u32, ids1, 1) != null) break :request;
+            const count = std.math.add(usize, ids1.len, req_budget) catch break :request;
+            if (req_budget == 0 or count > MAXPOS) break :request;
+            std.debug.print("PROMPT_TOKEN_COUNT {d}, budget {d}\n", .{ ids1.len, req_budget });
+
+            const state = a.create(State) catch break :request;
+            defer a.destroy(state);
+            state.reset();
+            var hist: [2]en.History = .{ .{}, .{} };
+            var generated: std.ArrayList(u32) = .empty;
+            defer generated.deinit(a);
+            var token: u32 = 0;
+            var tpre: i64 = 0;
+            var tdec: i64 = 0;
+            for (0..count) |pos| {
+                if (pos < ids1.len) token = ids1[pos];
+                const ts = nowMs();
+                const next = try forwardToken(a, &gp, f, io, &d, &c, lws, state, &hist, pos, token, &bufs, head, head_norm, d.data_offset + et.offset);
+                const dt = nowMs() - ts;
+                if (pos + 1 < ids1.len) {
+                    tpre += dt;
+                } else {
+                    tdec += dt;
+                }
+                std.debug.print("pos {d} token {d} -> {d} ({d} ms) [eng {d} attn {d} route {d} exp {d} fin {d} head {d}] engbreak rt {d} kern {d} gate {d} n {d}\n", .{ pos, token, next, dt, g_prof[0], g_prof[1], g_prof[2], g_prof[3], g_prof[4], g_prof[5], g_prof[6], g_prof[7], g_prof[8], g_prof[9] });
+                g_prof = @splat(0);
+                if (pos + 1 < ids1.len) continue;
+                if (next == 1) break;
+                try generated.append(a, next);
+                if (generated.items.len == req_budget) break;
+                token = next;
+            }
+            if (generated.items.len == 0) break :request;
+            const text = tokenizer.decode(a, generated.items, true) catch break :request;
+            defer a.free(text);
+            try stdout.interface.writeAll(text);
+            std.debug.print("\nprefill {d} ms, decode {d} ms, {d} tokens\n", .{ tpre, tdec, generated.items.len });
+        }
+        try stdout.interface.writeAll("\x01\x02END\x02\x01\n");
+        try stdout.interface.flush();
+    }
 }
