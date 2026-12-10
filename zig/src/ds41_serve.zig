@@ -23,6 +23,7 @@ var g_lut_ready = false;
 var g_wkv: [40]?[]u8 = @splat(null);
 var g_wkv_dev: [40]?Buffer = @splat(null);
 var g_eng_rows: ?Buffer = null;
+var g_lut_dev: ?Buffer = null;
 var g_dense: ?Buffer = null;
 
 fn fp8Lut() *const [256]f32 {
@@ -49,6 +50,8 @@ fn bf16Of(z: u16) f32 {
 /// Engram gate with the same arithmetic and rounding as ds41_seq_engram.apply, but the
 /// fp8 values come from a 256-entry LUT and the layer's WKV tensor is read once per process.
 fn engramFast(a: std.mem.Allocator, gp: *Gpu, f: std.Io.File, io: std.Io, d: *const g.Document, layer: usize, streams: *[4][H]f32, hist: *en.History, token: u32) !void {
+    g_prof[9] += 1;
+    var t0 = nowMs();
     const rows = try engdata.readToken(.{
         .parts = "C:\\models\\ds41\\deepseek-engram\\model-00047-of-00048.safetensors.parts",
         .receipt = "C:\\models\\ds41\\deepseek-engram\\model-00047-of-00048.segments-verified.json",
@@ -61,6 +64,8 @@ fn engramFast(a: std.mem.Allocator, gp: *Gpu, f: std.Io.File, io: std.Io, d: *co
         try readExact(f, io, buf, d.data_offset + w.offset);
         g_wkv[layer] = buf;
     }
+    g_prof[6] += nowMs() - t0;
+    t0 = nowMs();
     if (g_wkv_dev[layer] == null) {
         const buf = try a.alloc(u8, w.len);
         defer a.free(buf);
@@ -70,15 +75,19 @@ fn engramFast(a: std.mem.Allocator, gp: *Gpu, f: std.Io.File, io: std.Io, d: *co
     const dense = try a.alloc(f32, enO);
     defer a.free(dense);
     try g_eng_rows.?.upload(0, std.mem.sliceAsBytes(&rows));
+    try g_lut_dev.?.upload(0, std.mem.sliceAsBytes(fp8Lut()));
     var ea: gpu.Args = .{};
     try ea.add(g_wkv_dev[layer].?.base());
     try ea.add(g_eng_rows.?.base());
+    try ea.add(g_lut_dev.?.base());
     try ea.add(g_dense.?.base());
     try ea.add(@as(c_int, enI));
     try ea.add(@as(c_int, enO));
     try gpu.launch(gp.eng_proj, .{ .grid = .{ .x = @intCast((enO + 255) / 256) }, .block = .{ .x = 256 } }, gp.s, &ea);
     try gp.s.synchronize();
     try g_dense.?.download(0, std.mem.sliceAsBytes(dense));
+    g_prof[7] += nowMs() - t0;
+    t0 = nowMs();
     for (streams, 0..) |*lane, c| {
         const key = dense[c * H ..][0..H];
         var hh: f64 = 0;
@@ -97,6 +106,7 @@ fn engramFast(a: std.mem.Allocator, gp: *Gpu, f: std.Io.File, io: std.Io, d: *co
             u.* = z;
         }
     }
+    g_prof[8] += nowMs() - t0;
 }
 const hip = @import("hip/runtime.zig");
 const Context = @import("hip/context.zig").Context;
@@ -320,7 +330,7 @@ const Scratch = struct {
     dring: [40]Buffer,
 };
 var g_scr: ?Scratch = null;
-var g_prof: [6]i64 = @splat(0); // engram, attn, route, experts, finish, head
+var g_prof: [10]i64 = @splat(0); // engram, attn, route, experts, finish, head
 
 fn launchQ4At(gp: *Gpu, waddr: u64, x: []const f32, y: []f32) !void {
     const s = &g_scr.?;
@@ -1046,6 +1056,7 @@ fn runBody(init: std.process.Init) !void {
         for (0..40) |l| scr.dring[l] = try Buffer.alloc(&gp.r, swao.ring_rows * 512 * 4);
         g_scr = scr;
         g_eng_rows = try Buffer.alloc(&gp.r, enI * 2);
+        g_lut_dev = try Buffer.alloc(&gp.r, 256 * 4);
         g_dense = try Buffer.alloc(&gp.r, enO * 4);
     }
     const f = try std.Io.Dir.cwd().openFile(io, model_path, .{});
@@ -1122,7 +1133,7 @@ fn runBody(init: std.process.Init) !void {
         } else {
             tdec += dt;
         }
-        std.debug.print("pos {d} token {d} -> {d} ({d} ms) [eng {d} attn {d} route {d} exp {d} fin {d} head {d}]\n", .{ pos, token, next, dt, g_prof[0], g_prof[1], g_prof[2], g_prof[3], g_prof[4], g_prof[5] });
+        std.debug.print("pos {d} token {d} -> {d} ({d} ms) [eng {d} attn {d} route {d} exp {d} fin {d} head {d}] engbreak rt {d} kern {d} gate {d} n {d}\n", .{ pos, token, next, dt, g_prof[0], g_prof[1], g_prof[2], g_prof[3], g_prof[4], g_prof[5], g_prof[6], g_prof[7], g_prof[8], g_prof[9] });
         g_prof = @splat(0);
         if (pos + 1 < ids1.len) continue;
         if (next == 1) break;
