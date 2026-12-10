@@ -15,6 +15,10 @@ class MlxBackend:
 
     name = "mlx"
 
+    def formats(self):
+        """MLX affine and lecore maps, plus quantized GGUF read natively (mlx_gguf)."""
+        return ("mlx-affine",) + GGUF_FORMATS
+
     def available(self):
         """True when both mlx and mlx-lm import. That is an Apple Silicon install."""
         try:
@@ -26,6 +30,8 @@ class MlxBackend:
 
     def inspect(self, model, *, context=DEFAULT_CONTEXT, budget=M3_PRO_BYTES, fetch=None):
         """Quant map, loader name, and a 36 GB fit. `fetch` overrides the Hugging Face config GET."""
+        if _is_gguf(model):
+            return _inspect_gguf(model, context, budget)
         config, directory, kind = resolve_config(model, fetch) if fetch else resolve_config(model)
         quant = parse_quantization(config)
         loader = choose_loader(config)
@@ -65,11 +71,17 @@ class MlxBackend:
         }
 
     def load(self, model, *, trust_repo_code=False, context=DEFAULT_CONTEXT, budget=M3_PRO_BYTES,
-             allow_oversubscribe=False, fetch=None):
+             allow_oversubscribe=False, fetch=None, dtype="float16"):
         """Load quantized weights. SSD-PLE runs the repo file only after trust_repo_code=True."""
         report = self.inspect(model, context=context, budget=budget, fetch=fetch)
         if report["fit"].level == "refuse" and not allow_oversubscribe:
             raise MemoryFitError("; ".join(report["fit"].messages))
+        if report["loader"] == "gguf":
+            if not _mlx_core():
+                raise BackendUnavailable("the MLX GGUF path needs mlx on Apple Silicon")
+            from .mlx_gguf import MlxGGUF
+            model = MlxGGUF(report["model"], dtype=dtype, context=context)
+            return {"backend": self.name, "kind": "gguf", "model": model, "tokenizer": model.tokenizer, "report": report}
         if report["loader"] == "ssd_ple" and not trust_repo_code:
             raise BackendError(
                 "Qwen4 SSD-PLE executes the repo's ssd_ple.py; pass trust_repo_code=True"
@@ -86,14 +98,56 @@ class MlxBackend:
             loaded, tokenizer = mlx_lm.load(str(target))
         return {"backend": self.name, "model": loaded, "tokenizer": tokenizer, "report": report}
 
-    def generate(self, loaded, prompt, max_tokens=32, context=DEFAULT_CONTEXT):
-        """Greedy text from mlx_lm. Temperature is fixed at 0; there is no BF16 switch."""
+    def generate(self, loaded, prompt, max_tokens=32, context=DEFAULT_CONTEXT, raw=False):
+        """Greedy text from mlx_lm (MLX repos) or from the native GGUF decoder. mlx-lm 0.32 takes a sampler, not temp."""
+        if loaded.get("kind") == "gguf":
+            from .chat_template import apply_prompt
+            tok = loaded["tokenizer"]
+            ids = tok.encode(apply_prompt(tok, prompt, tok.template, raw=raw))
+            out = loaded["model"].greedy(ids, max_tokens)
+            return {"text": tok.decode(out["ids"]), "token_ids": out["ids"], "backend": self.name,
+                    "decode_tps": out["decode_tps"], "prefill_tps": out["prefill_tps"]}
         import mlx_lm
+        from mlx_lm.sample_utils import make_sampler
+        from .chat_template import apply_prompt
+        prompt = apply_prompt(loaded["tokenizer"], prompt, raw=raw)
         text = mlx_lm.generate(
-            loaded["model"], loaded["tokenizer"], prompt=prompt,
-            max_tokens=max_tokens, verbose=False, temp=0.0, max_kv_size=context,
+            loaded["model"], loaded["tokenizer"], prompt=prompt, max_tokens=max_tokens,
+            verbose=False, sampler=make_sampler(temp=0.0), max_kv_size=context,
         )
         return {"text": text, "backend": self.name}
+
+
+GGUF_FORMATS = ("gguf-q4_0", "gguf-q4_1", "gguf-q4_k", "gguf-q5_k", "gguf-q6_k", "gguf-q8_0")
+
+
+def _is_gguf(model):
+    path = Path(str(model))
+    return path.suffix == ".gguf" and path.is_file()
+
+
+def _mlx_core():
+    try:
+        import mlx.core  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _inspect_gguf(model, context, budget):
+    """Header-only fit: packed weights (MLX groups add about 1/8 for scale and bias) plus a float16 KV cache."""
+    from . import dense
+    from .gguf_file import read_gguf
+    path = Path(str(model))
+    gguf = read_gguf(path)
+    names = {info.name for info in gguf.tensors}
+    shape = dense.shape_from_tensors(names, gguf.metadata)
+    weights = sum(info.nbytes for info in gguf.tensors)
+    kv = kv_bytes(shape.layers, shape.kv_heads, shape.head_dim, context)
+    resident = weights + weights // 8 + kv
+    fit = assess(resident, budget=budget, kv=kv, file_bytes=path.stat().st_size, label=path.name)
+    return {"backend": "mlx", "model": str(path), "kind": "gguf", "loader": "gguf", "weight_bytes": weights,
+            "kv_bytes": kv, "fit": fit, "directory": None, "shape": shape}
 
 
 def _catalog_weight(spec):

@@ -10,6 +10,8 @@ const eval = @import("eval.zig");
 const filters = @import("filters.zig");
 const access = @import("access.zig");
 pub const unicode = @import("unicode.zig");
+/// Template builtins; tests freeze strftime_now through `methods.frozen_clock`.
+pub const methods = @import("methods.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Error = error{ TemplateFailed, OutOfMemory };
