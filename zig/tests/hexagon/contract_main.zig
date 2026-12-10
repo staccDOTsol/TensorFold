@@ -5,6 +5,7 @@ const gates = contract.gates;
 const spec = contract.spec;
 const rows = @import("checkpoint_rows.zig");
 const rms = @import("rms_fixture.zig");
+const qproj = @import("qproj_fixture.zig");
 const gguf = @import("core").gguf;
 const embeddings = @import("gemma_embeddings");
 
@@ -129,8 +130,15 @@ pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     const model = args.len >= 5 and std.mem.eql(u8, args[2], "--embedding-rows");
     const norm = args.len == 9 and std.mem.eql(u8, args[2], "--rms");
-    if (args.len != 2 and !model and !norm) {
-        std.debug.print("usage: tf-hexagon-contract PROVIDER [--embedding-rows CHECKPOINT TOKEN_ID ... | --rms INPUT WEIGHTS ROWS VARIANT REPEATS OUTPUT]\n", .{});
+    const project = if (args.len == 9) qproj.Mode.parse(args[2]) else null;
+    if (args.len != 2 and !model and !norm and project == null) {
+        std.debug.print(
+            \\usage: tf-hexagon-contract PROVIDER [--embedding-rows CHECKPOINT TOKEN_ID ...
+            \\    | --rms INPUT WEIGHTS ROWS VARIANT REPEATS OUTPUT
+            \\    | --qproj INPUT WEIGHTS ROWS VARIANT REPEATS OUTPUT
+            \\    | --kvproj INPUT WEIGHTS ROWS VARIANT REPEATS OUTPUT]
+            \\
+        , .{});
         return 2;
     }
     var checkpoint: ?gguf.File = null;
@@ -145,11 +153,13 @@ pub fn main(init: std.process.Init) !u8 {
         ids = try rows.tokenIds(init.arena.allocator(), tables, args[4..]);
     }
     var fixture = if (norm) try rms.Fixture.load(init.arena.allocator(), init.io, args[3..]) else null;
+    var projection = if (project) |mode| try qproj.Fixture.load(init.arena.allocator(), init.io, mode, args[3..]) else null;
     var lib = try std.DynLib.open(args[1]);
     defer lib.close();
     const open = lib.lookup(*const fn (*u64) callconv(.c) c_int, "tf_scale_open") orelse return error.MissingOpen;
-    const apply = if (!norm) lib.lookup(Apply, "tf_scale_contract_run") orelse return error.MissingRun else null;
+    const apply = if (!norm and project == null) lib.lookup(Apply, "tf_scale_contract_run") orelse return error.MissingRun else null;
     const apply_rms = if (norm) lib.lookup(rms.Apply, "tf_rms_contract_run") orelse return error.MissingRmsRun else null;
+    const apply_qproj = if (project) |mode| try mode.lookup(&lib) else null;
     const close = lib.lookup(*const fn (u64) callconv(.c) c_int, "tf_scale_close") orelse return error.MissingClose;
     var handle: u64 = undefined;
     const status = open(&handle);
@@ -157,11 +167,19 @@ pub fn main(init: std.process.Init) !u8 {
         std.debug.print("Hexagon open returned 0x{x}\n", .{@as(u32, @bitCast(status))});
         return error.DeviceOpenFailed;
     }
-    const result = if (fixture) |*f| f.run(handle, apply_rms.?) else if (model) rows.run(init.gpa, init.io, tables, ids, handle, apply.?) else runContract(init.gpa, handle, apply.?);
+    const result = if (fixture) |*f|
+        f.run(handle, apply_rms.?)
+    else if (projection) |*f|
+        f.run(handle, apply_qproj.?)
+    else if (model)
+        rows.run(init.gpa, init.io, tables, ids, handle, apply.?)
+    else
+        runContract(init.gpa, handle, apply.?);
     const closed = close(handle);
     const verdict = try result;
     if (closed != 0) return error.DeviceCloseFailed;
     if (fixture) |*f| try f.save(init.io);
+    if (projection) |*f| try f.save(init.io);
     return verdict;
 }
 
@@ -212,4 +230,5 @@ test "Hexagon scale gates catch each fault and reject a run that misses them" {
 test {
     _ = rows;
     _ = rms;
+    _ = qproj;
 }

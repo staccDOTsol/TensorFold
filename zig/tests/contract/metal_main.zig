@@ -50,7 +50,7 @@ const common = [_]Reg{
     .{ .v = .{ .kind = .simd_bits, .bits = 8, .group = 64 }, .name = "metal simd_qmm_bits q8 g64" },
     .{ .v = .{ .kind = .lane, .bits = 6, .group = 32 }, .name = "metal lane projection q6 g32 sk1" },
     .{ .v = .{ .kind = .lane, .bits = 6, .group = 32, .sk = 4, .f32_out = true }, .name = "metal lane projection q6 g32 sk4 fp32 out" },
-} ++ affine_k.half ++ affine_k.glm_m3;
+} ++ affine_k.half ++ affine_k.glm_m3 ++ affine_k.draft_twins;
 /// The lane kernel takes every format on the M5's tensor units, and 6-bit groups of 32 alone before them.
 const m5_only = @import("metal_lane_variants.zig").m5;
 
@@ -139,32 +139,8 @@ pub fn main(init: std.process.Init) !u8 {
         errdefer r.deinit();
         try @import("contract").register(a, &rows_list, &kernels, r, r.kernel());
     }
-    var pair_list: std.ArrayList(*pair_k.Pair) = .empty;
-    defer {
-        for (pair_list.items) |p| {
-            p.deinit();
-            a.destroy(p);
-        }
-        pair_list.deinit(a);
-    }
-    for (std.enums.values(@import("metal_pair_controls.zig").Mutation)) |m| {
-        for (pair_k.all) |w| {
-            const control_for = switch (m) {
-                .none => true,
-                .stage_peer_half => w == .stage,
-                .gather_own_halves => w == .gather,
-                .argmax_high_tie, .argmax_no_flag => w == .argmax,
-                .pick_no_flag, .pick_high_tie => w == .pick,
-            };
-            if (!control_for) continue;
-            if (!wanted(o, if (m == .none) pair_k.spec(w).name else m.name())) continue;
-            const p = try a.create(pair_k.Pair);
-            errdefer a.destroy(p);
-            p.* = try pair_k.Pair.init(a, device, queue, w, m);
-            errdefer p.deinit();
-            try @import("contract").register(a, &pair_list, &kernels, p, p.kernel());
-        }
-    }
+    var pair_suite = try pair_k.Suite.create(a, device, queue, &kernels, o.only);
+    defer pair_suite.destroy();
     const bolt_suite = try @import("metal_bolt_main.zig").Suite.create(a, device, queue, &kernels, o.only);
     defer bolt_suite.destroy();
     var flash_list: [8]flash.Probe = undefined;
@@ -500,8 +476,8 @@ pub fn main(init: std.process.Init) !u8 {
     var weight_kernels = try weight_only.Kernels.loadWithOptions(device, weight_source, true, .{ .fast = true, .fused_argmax = true });
     defer weight_kernels.deinit();
     var weight_cases: [weight_only.count]weight_only.Case = undefined;
-    try weight_only.collect(a, device, queue, &weight_kernels, &weight_cases, &kernels, o.only);
-    defer for (&weight_cases) |*case| case.deinit();
+    const weight_made = try weight_only.collect(a, device, queue, &weight_kernels, &weight_cases, &kernels, o.only);
+    defer for (weight_cases[0..weight_made]) |*case| case.deinit();
     const fused = @import("metal_weight_only_fast.zig").Suite;
     const fused_argmax = try fused.create(a, device, queue, &weight_kernels, &kernels, o.only);
     defer fused_argmax.destroy();
@@ -561,6 +537,8 @@ pub fn main(init: std.process.Init) !u8 {
     defer mc_suite.destroy();
     const qwen3_asr = try @import("metal_qwen3_asr.zig").Suite.create(a, device, queue, &kernels, o.only);
     defer qwen3_asr.destroy();
+    const vision_heads = try @import("metal_vision_heads.zig").Suite.create(a, device, queue, &kernels, o.only);
+    defer vision_heads.destroy();
     var dory_suite: @import("metal_dory.zig").Suite = .{ .a = a, .device = device, .queue = queue, .kernels = &kernels };
     defer dory_suite.deinit();
     try dory_suite.collect(o.only);

@@ -7,6 +7,8 @@ const aot = cuda.aot;
 /// The shape set the lane backend serves: Flash Next's, or qwen4_moe's in a -Dflashnext-qwen4-moe build.
 const served = if (cuda.kernels.flashnext_qwen4_moe) flashnext_geom.qwen4_moe else flashnext_geom.flashnext;
 
+/// The served shape set, which the device tests size their rows by.
+pub const shape = served;
 /// The TF_FLASHNEXT_* startup check; the tool mains take it here, as a file belongs to one module
 pub const env_validate = @import("env_validate.zig");
 pub const embed = @import("cuda_embed.zig");
@@ -27,6 +29,7 @@ pub const qmm = @import("cuda_qmm.zig");
 pub const batch_state = @import("cuda_batch_state.zig").NS(served);
 pub const batch_gdn_lanes = @import("cuda_batch_gdn_lanes.zig").NS(served);
 pub const tile_kernels = @import("cuda_tile_kernels.zig");
+pub const cuda_scale_index = @import("cuda_scale_index.zig");
 /// The prompt tiles' launches, the fused BF16 read-out's among them, which flashnext-readout-fused compares.
 pub const tiles = @import("cuda_tiles.zig").NS(served);
 pub const readout_fused = @import("readout_fused.zig");
@@ -51,6 +54,8 @@ pub const score = @import("cuda_score.zig").NS(served);
 pub const native = @import("cuda_lanes.zig").Namespace(served, Tri);
 /// Qwen4-35B-A3B (`qwen4_moe`): the same lane backend over the smaller shape set.
 pub const qwen4_moe_native = @import("cuda_lanes.zig").Namespace(flashnext_geom.qwen4_moe, Tri);
+pub const cuda_dflash2_config = @import("cuda_dflash2_config.zig");
+pub const cuda_dflash2_ops = @import("cuda_dflash2_ops.zig");
 /// Our own glue kernels, which every launch takes when no captured set is loaded
 pub const Glue = glue_.Glue;
 pub const batch_lanes = @import("cuda_batch_lanes.zig").NS(served);
@@ -476,6 +481,7 @@ test {
     _ = @import("cuda_single_slice_test.zig").NS(served);
     _ = @import("cuda_batch_state_test.zig").NS(served);
     _ = @import("cuda_nvfp4_tile.zig");
+    _ = @import("cuda_qsa_select.zig");
     _ = @import("cuda_sequence_completion_test.zig").NS(served);
     _ = @import("cuda_chunk.zig").NS(served);
     _ = @import("cuda_seq_bytes.zig").NS(served);
@@ -489,6 +495,7 @@ test {
     _ = @import("cuda_seq_parts_test.zig").NS(served);
     _ = @import("cuda_config.zig").NS(served);
     _ = @import("cuda_tfq3.zig").NS(served);
+    _ = @import("cuda_exl3.zig").NS(served);
     _ = @import("cuda_lanes_explain.zig").NS(served);
     _ = @import("cuda_projection_load.zig").NS(served);
     _ = @import("cuda_rank_engine.zig").NS(served);

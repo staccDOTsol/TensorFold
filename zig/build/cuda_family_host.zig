@@ -2,6 +2,7 @@
 const std = @import("std");
 
 pub fn steps(b: *std.Build, cuda: *std.Build.Module, mods: anytype, step: *std.Build.Step) void {
+    @import("cuda_round_attribution_host.zig").compile(b, mods);
     const host = b.graph.host;
     const adopt_bodies = b.addObject(.{ .name = "qwen35-adopt-draft-cache", .root_module = b.createModule(.{ .root_source_file = b.path("zig/qwen35_adopt_draft_cache_bodies.zig"), .target = host, .optimize = .debug, .link_libc = true, .imports = &.{ .{ .name = "qwen35", .module = mods.qwen35 }, .{ .name = "cuda", .module = cuda }, .{ .name = "lanes", .module = mods.lanes } } }) });
     _ = adopt_bodies.getEmittedBin();
@@ -19,6 +20,13 @@ pub fn steps(b: *std.Build, cuda: *std.Build.Module, mods: anytype, step: *std.B
     const handoff_run = b.addRunArtifact(b.addTest(.{ .root_module = handoff_geometry, .filters = &.{"handoff geometry:"} }));
     b.step("test-handoff-geometry-cuda-host", "Published configs against the CUDA producer geometry gate without devices").dependOn(&handoff_run.step);
     step.dependOn(&handoff_run.step);
+    const keep_fail = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/src/families/kv_share_keep_test.zig"), .target = host }) }));
+    const keep_core = b.addRunArtifact(b.addTest(.{ .root_module = mods.core, .filters = &.{"a failed keep leaves"} }));
+    const keep_step = b.step("test-kv-share-keep-failure-host", "Store-backed prompt keeps fail the pass on table-write errors");
+    keep_step.dependOn(&keep_core.step);
+    keep_step.dependOn(&keep_fail.step);
+    step.dependOn(&keep_core.step);
+    step.dependOn(&keep_fail.step);
     const head_prune = b.addRunArtifact(b.addTest(.{ .root_module = mods.qwen35, .filters = &.{"DFlash head pruning:"} }));
     head_prune.has_side_effects = true;
     b.step("test-qwen35-draft-head-host", "Bounded draft trees retain identical ids, parents and chances").dependOn(&head_prune.step);
@@ -52,6 +60,9 @@ pub fn steps(b: *std.Build, cuda: *std.Build.Module, mods: anytype, step: *std.B
     const mem_tests = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/src/families/qwen3_5/looped_memory_test.zig"), .target = host }) }));
     loop_step.dependOn(&mem_tests.step);
     step.dependOn(&mem_tests.step);
+    const looped_fold_tests = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/src/families/qwen3_5/looped_fold_test.zig"), .target = host }) }));
+    loop_step.dependOn(&looped_fold_tests.step);
+    step.dependOn(&looped_fold_tests.step);
     step.dependOn(&looped_tests.step);
     const rollback = b.createModule(.{ .root_source_file = b.path("zig/tests/cuda/qwen_loop_mtp_check.zig"), .target = host, .link_libc = true, .imports = &.{.{ .name = "lanes", .module = mods.lanes }} });
     const rollback_run = b.addRunArtifact(b.addTest(.{ .root_module = rollback }));
@@ -62,6 +73,10 @@ pub fn steps(b: *std.Build, cuda: *std.Build.Module, mods: anytype, step: *std.B
     const loop_table_run = b.addRunArtifact(b.addTest(.{ .root_module = loop_table, .filters = &.{"SenseNova loop config table:"} }));
     loop_step.dependOn(&loop_table_run.step);
     step.dependOn(&loop_table_run.step);
+    const serial_mod = b.createModule(.{ .root_source_file = b.path("zig/qwen35_looped_serial_host.zig"), .target = host, .optimize = .debug, .link_libc = true, .imports = &.{.{ .name = "cuda", .module = cuda }} });
+    const serial_run = b.addRunArtifact(b.addTest(.{ .root_module = serial_mod }));
+    loop_step.dependOn(&serial_run.step);
+    step.dependOn(&serial_run.step);
     @import("prefill_widths_cuda.zig").tests(b, cuda, mods, step);
     const metal_scope = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/src/families/qwen3_5/config.zig"), .target = host }), .filters = &.{ "Metal 2B format scope:", "admit the affine 2B", "admit untied heads" } }));
     b.step("test-qwen35-metal-scope-host", "Metal 2B format admission without device or Metal compiler").dependOn(&metal_scope.step);

@@ -25,7 +25,7 @@ pub const usage =
     \\  moetile                   whole shared down writes only slot 10 with identical FP32 bytes
     \\  moetile-contract          shared down replacement gates and the planted control
     \\  moetile-bench             alternate shared-down plus scatter and direct-slot GPU timings
-    \\  nvfp4-fact                NVFP4 experts' prompt tiles with the decode form's sums: its bytes at every row, FP64
+    \\  nvfp4-fact                NVFP4 FACT64/FACT128 prompt bytes vs decode, including 2048/3072/8192-row chunks, FP64
     \\  hy4-nvfp4-experts         Hy4-flash's ModelOpt NVFP4 routed experts: each pair FP64-bounded under the SwiGLU clamp
     \\  hy4-nvfp4-experts-ckpt <ckpt> <layer>  the published build's experts at one layer: FP64-bounded pairs
     \\  mla-sink [<fatbin>]       the sink merge at Hy4-flash's shapes: the mla image gives Hy4-flash's bytes, FP64-bounded
@@ -175,6 +175,7 @@ pub const usage =
     \\  qmm-prefill-tile22-contract the GB10 large-prompt 2x2 tile against the default tile
     \\  qmm-prefill-stages2-contract the GB10 two-stage prompt tile versus three stages, both Qwen shapes
     \\  cuda-prompt-gemm-profile NxK [stages2|stages3]  GB10 affine-g64 M=4096 bytes/occupancy; one target for NCU
+    \\  qmmf-sk1-contract        exact Qwen NVFP4 physical SK1 verify/prompt byte gates and controls
     \\  qmmf-prompt              BF16 K32 prompt staging: parent K64 bytes at current Flash Next shapes
     \\  qmmf-prompt-contract     K64 and K32 replacement gates with both new output controls
     \\  qmmf-prompt-repro        isolate M=65 N=8240 K=2560 SK=4 BF16 without clusters
@@ -183,6 +184,7 @@ pub const usage =
     \\  prompt-swiglu-contract    the lean gate/up SwiGLU pair against two products and the act kernel, controls red
     \\  prompt-swiglu-bench       same-process A-B-A: the lean SwiGLU pair against two products and the act kernel
     \\  int4-contract             the GPTQ int4 experts and head through gates 1-4 on this GPU, each planted control red
+    \\  fitq-contract             FITQ decode rows, producers, fused producers and routed experts through gates 1-4, controls red
     \\  mtp-rows                  tf_q36m_attn_rows: gates 1-4 (byte-equal to tf_q36m_attn a segment) and float64 alone
     \\  qwen-pages                qwen35.cu's attention cache through a page table: paged == contiguous, float64, red controls
     \\  qwen-mt2-paged            paged MT2 through the engine's dispatch == the four-tile kernel and the whole cache, red controls
@@ -215,6 +217,7 @@ pub const usage =
     \\  glm-exl3-layer <ckpt> <layer> <rank> <world>  one checkpoint layer's EXL3 experts through the GLM loader, against float64
     \\  glm-vision MODEL F32 BF16 IMG  GLM's image tower and preparation against vision_ref.py's torch runs
     \\  glm-mm-fixed              Prompt K policies: FP64, every row alone/batched, offsets and guarded tails
+    \\  glm-dsa-columns-contract  Full versus two whole-K DSA shards and gather rows on glm_mm, every byte
     \\  glm-mm-bench              GLM's bf16 linears: b16.matmul against glm_mm, by rows (one GPU)
     \\  glm-index-check           GLM's indexer with glm_index against tf_glm_scores and tf_glm_select_rows, byte for byte (one GPU)
     \\  glm-index-share-check     TF_GLM_INDEX_SHARE's runs: shared-prefix scores in one launch against each stream's own (one GPU)

@@ -79,7 +79,7 @@ pub const explains_open = true;
 /// The server's reading of the room left now; null if unreadable.
 pub const Room = @import("cuda_mtp.zig").Room;
 /// `room`, speculative mode and embedding residency size EXL3/ModelOpt loads before weights are allocated.
-pub const Options = struct { context: usize, drafts: bool, mtp_drafts: ?u32 = null, segments: usize = 1, slide: bool = false, vision: ?vision.Limits = null, kv8: bool = false, prompt_int8: bool = false, precision: ?enum { full } = null, embedding_residency: @import("cuda_host_embed.zig").Residency = .auto, embedding_residency_explicit: bool = false, rope_yarn: ?f64 = null, room: ?Room = null, drafter: ?[]const u8 = null, bound: ?*const @import("core").checkpoint_identity.Bound = null, tp: usize = 1, rank: usize = 0, master: ?[]const u8 = null, master_port: u16 = 29551, loops: ?u32 = null, variant: ?[]const u8 = null };
+pub const Options = struct { context: usize, drafts: bool, mtp_drafts: ?u32 = null, segments: usize = 1, slide: bool = false, vision: ?vision.Limits = null, kv8: bool = false, prompt_int8: bool = false, precision: ?enum { full } = null, embedding_residency: @import("cuda_host_embed.zig").Residency = .auto, embedding_residency_explicit: bool = false, rope_yarn: ?f64 = null, room: ?Room = null, drafter: ?[]const u8 = null, bound: ?*const @import("core").checkpoint_identity.Bound = null, tp: usize = 1, rank: usize = 0, master: ?[]const u8 = null, master_port: u16 = 29551, loops: ?u32 = null, variant: ?[]const u8 = null, loop_adapter: ?[]const u8 = null };
 /// The window --context may ask for: the config's, or the YaRN window its block or --rope-yarn makes.
 pub const contextCeiling = plan.contextCeiling;
 
@@ -162,9 +162,12 @@ pub fn ledgerPool(p: *anyopaque) ?*@import("core").kv_pool.Pool {
     return if (@as(*Lanes, @ptrCast(@alignCast(p))).pages) |pg| &pg.pool else null;
 }
 
-pub fn open(gpa: std.mem.Allocator, io: std.Io, ctx: *const cuda.Context, dir: []const u8, kernels: ?[]const u8, o: Options) !Loaded {
+pub fn open(gpa: std.mem.Allocator, io: std.Io, ctx: *const cuda.Context, dir: []const u8, kernels: ?[]const u8, o_in: Options) !Loaded {
+    var o = o_in;
+    const looped = try @import("cuda_looped.zig").admit(&o);
     const clef = try decide.check(gpa, io, dir, .{ .drafter = o.drafter != null, .slide = o.slide, .vision = o.vision != null, .kv8 = o.kv8, .prompt_int8 = o.prompt_int8 });
     var loaded = try openLanes(gpa, io, ctx, dir, kernels, o);
+    if (looped) @import("cuda_looped.zig").plain(&loaded.facts);
     if (!clef) return loaded;
     errdefer loaded.deinit(loaded.ctx);
     if (loaded.layout != null) return error.QwenJointPages;
@@ -196,7 +199,9 @@ pub fn openLanes(gpa: std.mem.Allocator, io: std.Io, ctx: *const cuda.Context, d
     // shared save marks are page edges and become cold-pass cuts independent of the compute chunk grid
     if (share_snaps > 0 and page_tokens == 0) return error.QwenShareNeedsPages;
     if (kv_host_mod.onHost() and share_snaps == 0) std.log.warn("TF_QWEN_KV_HOST pins the KV pages in host memory; the prompt cache would pin more beside them: set --prompt-cache-gib to bound it", .{});
-    const e = try E.Engine.initFull(gpa, io, ctx, dir, o.kv8, fitOf(o), o.context, null, o.loops, o.variant, o.bound);
+    const attribution = try round_timing.install(gpa, io, ctx.d);
+    errdefer if (attribution) |x| x.deinit();
+    const e = try E.Engine.initFull(gpa, io, ctx, dir, o.kv8, fitOf(o), o.context, null, o.loops, o.variant, o.bound, o.loop_adapter);
     e.rollback_capable = o.slide;
     errdefer e.deinit();
     if (o.rope_yarn) |f| { // --rope-yarn over the downloaded config: its table, and the window it allows
@@ -206,6 +211,7 @@ pub fn openLanes(gpa: std.mem.Allocator, io: std.Io, ctx: *const cuda.Context, d
         e.g.context = r.ceiling;
         try @import("cuda_rope_table.zig").set(e, r.rope);
     }
+    if (attribution) |x| try x.bind(e, ctx, dir, try @import("cuda_round_identity.zig").read(gpa, io, dir));
     if (o.prompt_int8) {
         try e.int8.enable(e); // --prompt-precision int8: prompt projections quantize their inputs
         try e.warmPromptInt8(); // allocate the optional INT8 workspace before admission
@@ -217,11 +223,10 @@ pub fn openLanes(gpa: std.mem.Allocator, io: std.Io, ctx: *const cuda.Context, d
     defer if (e.g.exlr8) gpa.free(vision_dir);
     const v: ?*vision.Vision = if (o.vision) |lim| try vision.Vision.openWithWeights(gpa, io, ctx.d, e.stream, dir, vision_dir, e.g.hidden, lim) else null;
     errdefer if (v) |x| x.deinit();
-    const timing_on = round_timing.Trace.enabled();
-    const trace = try round_timing.Trace.create(gpa, timing_on and e.g.hidden == 5120 and e.g.layers == 64 and e.g.experts == 0);
-    errdefer if (trace) |x| gpa.destroy(x);
+    const timing = try round_timing.configure(gpa, e.g, attribution);
+    errdefer if (timing.trace) |x| gpa.destroy(x);
     const l = try gpa.create(Lanes);
-    l.* = .{ .gpa = gpa, .io = io, .e = e, .capacity = o.context, .mtp_drafts = o.mtp_drafts, .page_tokens = page_tokens, .engine_paged = engine_paged, .page_test = page_test, .share_snaps = share_snaps, .cost_context = ctx, .room = o.room, .startup = e.startup, .vision = v, .target = undefined, .timing_on = timing_on, .trace = trace };
+    l.* = .{ .gpa = gpa, .io = io, .e = e, .capacity = o.context, .mtp_drafts = o.mtp_drafts, .page_tokens = page_tokens, .engine_paged = engine_paged, .page_test = page_test, .share_snaps = share_snaps, .cost_context = ctx, .room = o.room, .startup = e.startup, .vision = v, .target = undefined, .timing_on = timing.on, .trace = timing.trace };
     try @import("cuda_lane_startup.zig").open(l, ctx);
     errdefer gpa.destroy(l);
     return .{
@@ -336,7 +341,7 @@ pub const Lanes = struct {
         self.target.spares.deinit(); // after the host closed the prompt cache, the last to give buffers back
         self.e.deinit();
         @import("cuda_prefill_trace.zig").close();
-        if (self.trace) |x| self.gpa.destroy(x);
+        if (self.trace) |x| x.deinit(self.gpa);
         self.gpa.destroy(self);
     }
 
@@ -475,10 +480,7 @@ pub const Lanes = struct {
         return self.e.tokens[0];
     }
 
-    fn readFn(_: *anyopaque, handle: u64) !u32 {
-        if (handle >= c.vocab) return error.InvalidQwenToken;
-        return @intCast(handle);
-    }
+    const readFn = @import("cuda_pick.zig").read;
 
     /// Each window (a pending token and drafts) checked, then as many as fit a forward; a tree's rows keyed by depth.
     fn verifyFn(ptr: *anyopaque, windows: []const be.Window, out: []be.Verified) !void {
@@ -545,7 +547,8 @@ pub const Lanes = struct {
 
     /// The accepted path of each window (a chain's prefix or a tree's branch): the state as that chain leaves it.
     fn keepFn(ptr: *anyopaque, windows: []const be.Window, paths: []const []const u32) !void {
-        return @call(.always_inline, @import("cuda_native_keep.zig").keep, .{ cast(ptr), windows, paths });
+        const self = cast(ptr);
+        try round_timing.keep(self, windows, paths);
     }
 
     fn draftFn(_: *anyopaque, requests: []const be.DraftRequest) !void {

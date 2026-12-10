@@ -102,9 +102,20 @@ pub fn resolveTp(o: api.Open) !usize {
     return o.tp;
 }
 
+/// The XPU backend's flag refusal for Flash Next, run before it reads the checkpoint or opens a device.
+pub fn refusal(o: anytype) ?[]const u8 {
+    _ = o;
+    return fn_xpu.mtp_weights.refusal("XPU", fn_xpu.mtp_weights.format());
+}
+
 pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]const u8) !?api.Opened {
     const settings = @import("sys").environment;
     if (try settings.refusal(a, settings.Process{}, .{ .xpu = true })) |why| {
+        problem.* = why;
+        return null;
+    }
+    // the drafter's weights: refused before Engine.init reads the checkpoint or opens a device
+    if (refusal(o)) |why| {
         problem.* = why;
         return null;
     }
@@ -141,7 +152,12 @@ pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]c
     const mtp_depth: u32 = try settings.read(u32, "XPU_MTP_DEPTH", 6);
     const mtp_conf: f64 = try settings.read(f64, "XPU_MTP_CONF", -0.4);
     const host_cache: bool = try settings.read(bool, "XPU_HOST_CACHE", false);
+    const df2_shortlist: bool = try settings.read(bool, "XPU_DF2_SHORTLIST", false);
+    const df2_tp_topk: bool = try settings.read(bool, "XPU_DF2_TP_TOPK", false);
+    const df2_async: bool = try settings.read(bool, "XPU_DF2_ASYNC", false);
     const ctrl_fast: bool = try settings.read(bool, "XPU_CTRL_FAST", false);
+    const tp_spin: bool = try settings.read(bool, "XPU_TP_SPIN", false);
+    const tp_hc_fuse: bool = try settings.read(bool, "XPU_TP_HC_FUSE", false);
 
     const engine = fn_xpu.Engine.init(gpa, io, o.dir, .{
         .context = @intCast(window),
@@ -154,7 +170,12 @@ pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]c
         .host_cache = host_cache,
         .drafter = drafter,
         .dflash2_tap_mixed = tap_mixed,
+        .df2_shortlist = df2_shortlist,
+        .df2_tp_topk = df2_tp_topk,
+        .df2_async = df2_async,
         .ctrl_fast = ctrl_fast,
+        .tp_spin = tp_spin,
+        .tp_hc_fuse = tp_hc_fuse,
     }) catch |err| {
         problem.* = try std.fmt.allocPrint(a, "the XPU engine could not load the Flash Next checkpoint from {s} at tp={d}: {s}", .{ o.dir, tp, @errorName(err) });
         return null;

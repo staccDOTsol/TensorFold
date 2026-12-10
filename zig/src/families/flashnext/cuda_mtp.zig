@@ -279,14 +279,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
             draw_batch: @import("cuda_draw_batch.zig").NS(S).Batch,
             topk_fn: cuda.Function, // fn_row_topk: a row's top_k candidates as drawRow ranks them (cuda_mtp_draw.zig)
 
-            pub fn init(
-                gpa: std.mem.Allocator,
-                io: std.Io,
-                driver: *cuda.Driver,
-                stream: *cuda.Stream,
-                dir: []const u8,
-                main: engine_widths.Widths,
-            ) !*Head {
+            pub fn init(gpa: std.mem.Allocator, io: std.Io, driver: *cuda.Driver, stream: *cuda.Stream, dir: []const u8, main: engine_widths.Widths) !*Head {
                 const batch_on = try @import("cuda_draw_batch.zig").NS(S).enabled();
                 if (!cuda.kernels.available) return error.BuiltWithoutKernels;
                 const h = try gpa.create(Head);
@@ -305,6 +298,9 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
                 errdefer h.norm_e.free();
                 h.norm_h = try cuda.DeviceBuffer.fromHost(driver, std.mem.sliceAsBytes(nh));
                 errdefer h.norm_h.free();
+                // one-thread head load: thread-local window, and the NVFP4 experts never pack through dense or denseFor
+                const recode_window = try @import("cuda_projection.zig").MtpWindow.begin();
+                defer recode_window.reset();
                 h.fc_e = try fc(gpa, driver, &store, &buf, "language_model.mtp.fc_embedding");
                 errdefer h.fc_e.free();
                 h.fc_h = try fc(gpa, driver, &store, &buf, "language_model.mtp.fc_hidden");
@@ -314,10 +310,12 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
                 {
                     var pack_mod = try cuda.Module.load(driver, cuda.kernels.experts_pack);
                     defer pack_mod.unload();
-                    const pack_fn = try pack_mod.function(wt.pack_symbol);
-                    h.layer = try load.loadLayerAt(gpa, driver, stream, &store, pack_fn, "language_model.mtp.layers.0", false, false);
+                    var rows_mod = try cuda.Module.load(driver, cuda.kernels.experts_rows);
+                    defer rows_mod.unload();
+                    h.layer = try load.loadLayerAt(gpa, driver, stream, &store, try pack_mod.function(wt.pack_symbol), try @import("cuda_scale_index.zig").resolve(rows_mod, true), "language_model.mtp.layers.0", false, false);
                 }
                 store.dropStaging(); // the head's experts are on the device
+                recode_window.finish();
                 errdefer h.layer.free(gpa);
                 // the MTP layer: the main layers' top-k and the shared width
                 if (h.layer.native_experts) |moe| if (engine_widths.mtp(main, moe.shared_width) == null) {
