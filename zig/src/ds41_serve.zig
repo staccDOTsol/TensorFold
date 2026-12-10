@@ -689,16 +689,17 @@ fn makeMix(comptime T: type, residual: *const [4][H]f32, w: []const f32, scale: 
     var m: [24]T = undefined;
     var ss: T = 0;
     if (stable and T == f32) {
-        var parts: [32]T = @splat(0);
+        // 8-wide: the old 32-bucket scatter (parts[i % 32]) is serialising and blocks vectorisation.
+        const Vf = @Vector(8, f32);
+        var ss8: Vf = @splat(0);
         for (residual) |row| {
-            for (row, 0..) |v, i| parts[i % 32] = @mulAdd(T, @as(T, v), @as(T, v), parts[i % 32]);
+            var i: usize = 0;
+            while (i + 8 <= H) : (i += 8) {
+                const v: Vf = row[i..][0..8].*;
+                ss8 += v * v;
+            }
         }
-        var n: usize = 16;
-        while (n > 0) {
-            for (0..n) |k| parts[k] += parts[k + n];
-            n /= 2;
-        }
-        ss = parts[0];
+        ss = @reduce(.Add, ss8);
     } else {
         for (residual) |rr| {
             for (rr) |x| ss += @as(T, x) * x;
@@ -708,14 +709,21 @@ fn makeMix(comptime T: type, residual: *const [4][H]f32, w: []const f32, scale: 
     for (&m, 0..) |*v, j| {
         var dot: T = 0;
         if (stable and T == f32) {
-            var chunks: [32]T = @splat(0);
-            for (0..4 * H) |i| chunks[i % 32] = @mulAdd(T, @as(T, w[j * 4 * H + i]), @as(T, residual[i / H][i % H]), chunks[i % 32]);
-            var s1: usize = 16;
-            while (s1 > 0) {
-                for (0..s1) |k| chunks[k] += chunks[k + s1];
-                s1 /= 2;
+            // Same 24 x 20480 dots, 8 lanes at a time against the flattened residual.
+            const Vf = @Vector(8, f32);
+            var d8: Vf = @splat(0);
+            const wj = w[j * 4 * H ..][0 .. 4 * H];
+            var k: usize = 0;
+            while (k < 4 * H) : (k += 8) {
+                const wv: Vf = wj[k..][0..8].*;
+                var rv: Vf = undefined;
+                inline for (0..8) |e| {
+                    const idx = k + e;
+                    rv[e] = residual[idx / H][idx % H];
+                }
+                d8 += wv * rv;
             }
-            dot = chunks[0];
+            dot = @reduce(.Add, d8);
         } else {
             for (0..4 * H) |i| dot = @mulAdd(T, @as(T, w[j * 4 * H + i]), @as(T, residual[i / H][i % H]), dot);
         }
