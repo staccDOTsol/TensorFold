@@ -346,6 +346,7 @@ const Scratch = struct {
     dring: [40]Buffer,
     hq: HostBuffer,
     hctx: HostBuffer,
+    hsmall: HostBuffer,
 };
 var g_scr: ?Scratch = null;
 var g_prof: [10]i64 = @splat(0); // engram, attn, route, experts, finish, head
@@ -573,10 +574,19 @@ fn attn(gp: *Gpu, state: *State, c: *const Cfg, l: usize, pos: usize, queries: *
     const s = &g_scr.?;
     @memcpy(s.hq.bytes[0 .. queries.len * 4], std.mem.sliceAsBytes(queries));
     try s.dq.upload(0, s.hq.bytes[0 .. queries.len * 4]);
-    try s.dring[l].upload((pos % swao.ring_rows) * 512 * 4, std.mem.asBytes(&cache[pos % swao.ring_rows]));
-    try s.ds.upload(0, sinks[0..256]);
-    try s.dr.upload(0, std.mem.asBytes(&rot));
-    if (comp.len > 0) try s.dc.upload(0, std.mem.sliceAsBytes(comp));
+    // Every small upload below is sourced from the pinned staging buffer: pageable copies bounce
+    // through a driver staging allocation at ~100 MB/s, which was the rest of attention's cost.
+    @memcpy(s.hsmall.bytes[0 .. 512 * 4], std.mem.asBytes(&cache[pos % swao.ring_rows]));
+    try s.dring[l].upload((pos % swao.ring_rows) * 512 * 4, s.hsmall.bytes[0 .. 512 * 4]);
+    @memcpy(s.hsmall.bytes[2048..2304], sinks[0..256]);
+    try s.ds.upload(0, s.hsmall.bytes[2048..2304]);
+    @memcpy(s.hsmall.bytes[4096 .. 4096 + @sizeOf(Rot)], std.mem.asBytes(&rot));
+    try s.dr.upload(0, s.hsmall.bytes[4096 .. 4096 + @sizeOf(Rot)]);
+    if (comp.len > 0) {
+        const cb = comp.len * 512 * 4;
+        @memcpy(s.hsmall.bytes[8192 .. 8192 + cb], std.mem.sliceAsBytes(comp));
+        try s.dc.upload(0, s.hsmall.bytes[8192 .. 8192 + cb]);
+    }
     var args: gpu.Args = .{};
     try args.add(s.dq.base());
     try args.add(s.dring[l].base());
@@ -1174,6 +1184,7 @@ fn runBody(init: std.process.Init) !void {
             .dring = undefined,
             .hq = try HostBuffer.alloc(&gp.r, 64 * 512 * 4),
             .hctx = try HostBuffer.alloc(&gp.r, 64 * 512 * 4),
+            .hsmall = try HostBuffer.alloc(&gp.r, 2 << 20),
         };
         for (0..40) |l| scr.dring[l] = try Buffer.alloc(&gp.r, swao.ring_rows * 512 * 4);
         g_scr = scr;
