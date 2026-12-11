@@ -83,7 +83,12 @@ fn engramFast(a: std.mem.Allocator, gp: *Gpu, f: std.Io.File, io: std.Io, d: *co
     try ea.add(g_dense.?.base());
     try ea.add(@as(c_int, enI));
     try ea.add(@as(c_int, enO));
-    try gpu.launch(gp.eng_proj, .{ .grid = .{ .x = @intCast((enO + 255) / 256) }, .block = .{ .x = 256 } }, gp.s, &ea);
+    if (g_engfast != 0) {
+        const fe: Function = .{ .r = gp.rms.r, .handle = @ptrFromInt(g_engfast) };
+        try gpu.launch(fe, .{ .grid = .{ .x = @intCast((enO + 63) / 64) }, .block = .{ .x = 256 } }, gp.s, &ea);
+    } else {
+        try gpu.launch(gp.eng_proj, .{ .grid = .{ .x = @intCast((enO + 255) / 256) }, .block = .{ .x = 256 } }, gp.s, &ea);
+    }
     try gp.s.synchronize();
     try g_dense.?.download(0, std.mem.sliceAsBytes(dense));
     g_prof[7] += nowMs() - t0;
@@ -323,6 +328,10 @@ const Gpu = struct {
             const fv = kern.function("tf_ds41_vq_project_fast") catch break :blk 0;
             break :blk @intFromPtr(fv.handle.?);
         };
+        g_engfast = blk: {
+            const fe = kern.function("tf_ds41_engram_project_fast") catch break :blk 0;
+            break :blk @intFromPtr(fe.handle.?);
+        };
         return .{
             .r = r,
             .ctx = ctx,
@@ -363,6 +372,7 @@ const Scratch = struct {
 var g_scr: ?Scratch = null;
 var g_prof: [10]i64 = @splat(0); // engram, attn, route, experts, finish, head
 var g_vqfast: usize = 0;
+var g_engfast: usize = 0;
 
 fn launchQ4At(gp: *Gpu, waddr: u64, x: []const f32, y: []f32) !void {
     const s = &g_scr.?;

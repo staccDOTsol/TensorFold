@@ -244,3 +244,35 @@ extern "C" __global__ void __launch_bounds__(256) tf_ds41_vq_project_fast(
     for (unsigned o = 16; o > 0; o >>= 1) sum += __shfl_down(sum, o);
     if (lane == 0) y[r] = sum;
 }
+
+// Split-K engram gate: the reference gives one thread a whole 25600 x 6144 row (6144 serial steps,
+// latency-bound on LUT loads). Four lanes share a row, each taking one residue class of the reference's
+// (s0+s1)+(s2+s3) partial sums, so the result is bit-identical.
+extern "C" __global__ void __launch_bounds__(256) tf_ds41_engram_project_fast(
+    const unsigned char* w, const unsigned short* rows, const float* lut, float* dense, int I, int O) {
+    __shared__ float red[256];
+    const unsigned lane4 = threadIdx.x & 3u;
+    const unsigned slot = threadIdx.x >> 2;
+    const int n = int(blockIdx.x * 64u + slot);
+    const bool live = n < O;
+    float s = 0.0f;
+    if (live) {
+        const int b = n / 32;
+        const unsigned char* src = w + (size_t)b * I * 32 + (size_t)(n % 32) * I;
+        const unsigned char* sc = w + (size_t)I * O + (size_t)b * (I / 32);
+        const unsigned short* row = rows;
+        for (int j = int(lane4); j < I; j += 4) {
+            const unsigned e = (unsigned)sc[j >> 5];
+            const float mul = e == 0u || e == 255u ? 0.0f : __builtin_bit_cast(float, e << 23);
+            s += __builtin_bit_cast(float, (unsigned)row[j] << 16) * mul * __ldg(lut + src[j]);
+        }
+    }
+    red[threadIdx.x] = s;
+    __syncthreads();
+    if (live && lane4 == 0) {
+        const unsigned base = slot * 4u;
+        const float sum = (red[base + 0] + red[base + 1]) + (red[base + 2] + red[base + 3]);
+        const unsigned bits = __builtin_bit_cast(unsigned, sum);
+        dense[n] = __builtin_bit_cast(float, (bits + 32767u + ((bits >> 16) & 1u)) & 0xffff0000u);
+    }
+}
