@@ -16,7 +16,7 @@ __device__ __forceinline__ float tf_fp8(unsigned char b) {
 // w holds 800 blocks of (32 rows x I bytes) followed by 800 blocks of I/32 scale bytes.
 // rows is the 24-row bf16 history; output row n takes row n/32 (as the CPU reference).
 extern "C" __global__ void tf_ds41_engram_project(
-    const unsigned char* w, const unsigned short* rows, float* dense,
+    const unsigned char* w, const unsigned short* rows, const float* lut, float* dense,
     int I, int O) {
     const int n = blockIdx.x * blockDim.x + threadIdx.x;
     if (n >= O) return;
@@ -24,15 +24,31 @@ extern "C" __global__ void tf_ds41_engram_project(
     const unsigned char* src = w + (size_t)b * I * 32 + (size_t)(n % 32) * I;
     const unsigned char* sc = w + (size_t)I * O + (size_t)b * (I / 32);
     const unsigned short* row = rows; // one shared 6144-vector for every block (as the CPU reference)
-    double sum = 0.0;
-    for (int j = 0; j < I; ++j) {
-        const unsigned short z = row[j];
-        const float v = __builtin_bit_cast(float, (unsigned)z << 16);
-        // 2^(scale-127) as an exponent field: one integer build instead of an ldexpf call.
+    // fp32 with four partial sums: fp64 is emulated on gfx1151 and was the whole cost.
+    float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+    int j = 0;
+    for (; j + 3 < I; j += 4) {
+        const unsigned m0 = (unsigned)sc[(j + 0) >> 5], m1 = (unsigned)sc[(j + 1) >> 5];
+        const unsigned m2 = (unsigned)sc[(j + 2) >> 5], m3 = (unsigned)sc[(j + 3) >> 5];
+        const float f0 = m0 == 0u || m0 == 255u ? 0.0f : __builtin_bit_cast(float, m0 << 23);
+        const float f1 = m1 == 0u || m1 == 255u ? 0.0f : __builtin_bit_cast(float, m1 << 23);
+        const float f2 = m2 == 0u || m2 == 255u ? 0.0f : __builtin_bit_cast(float, m2 << 23);
+        const float f3 = m3 == 0u || m3 == 255u ? 0.0f : __builtin_bit_cast(float, m3 << 23);
+        const float v0 = __builtin_bit_cast(float, (unsigned)row[j + 0] << 16) * f0;
+        const float v1 = __builtin_bit_cast(float, (unsigned)row[j + 1] << 16) * f1;
+        const float v2 = __builtin_bit_cast(float, (unsigned)row[j + 2] << 16) * f2;
+        const float v3 = __builtin_bit_cast(float, (unsigned)row[j + 3] << 16) * f3;
+        s0 += v0 * __ldg(lut + src[j + 0]);
+        s1 += v1 * __ldg(lut + src[j + 1]);
+        s2 += v2 * __ldg(lut + src[j + 2]);
+        s3 += v3 * __ldg(lut + src[j + 3]);
+    }
+    for (; j < I; ++j) {
         const unsigned e = (unsigned)sc[j >> 5];
         const float mul = e == 0u || e == 255u ? 0.0f : __builtin_bit_cast(float, e << 23);
-        sum += (double)(v * mul) * (double)tf_fp8(src[j]);
+        s0 += __builtin_bit_cast(float, (unsigned)row[j] << 16) * mul * __ldg(lut + src[j]);
     }
+    float sum = (s0 + s1) + (s2 + s3);
     dense[n] = __builtin_bit_cast(float, ((__builtin_bit_cast(unsigned, (float)sum)) + 32767u + (((__builtin_bit_cast(unsigned, (float)sum)) >> 16) & 1u)) & 0xffff0000u);
 }
 
@@ -149,4 +165,82 @@ extern "C" __global__ void __launch_bounds__(TF_G_THREADS) tf_ds41_expert_gather
     }
     __syncthreads();
     if (t == 0) tf_g_expert_arrivals = 0;
+}
+// Round a float buffer to bf16 (round-to-nearest-even), in place. The host does this after every
+// projection to match the oracle; doing it on the device removes a download/upload pair per layer.
+extern "C" __global__ void tf_ds41_round_bf16(float* p, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) {
+        unsigned b = __float_as_uint(p[i]);
+        b = (b + 0x7fffu + ((b >> 16) & 1u)) & 0xffff0000u;
+        p[i] = __uint_as_float(b);
+    }
+}
+
+// Split expert gather: the fused kernel runs one block per expert (6 of 40 CUs). These three passes
+// keep the same tf_g_vq_row arithmetic but spread the down projection over gridDim.y chunks per
+// expert, so the GPU sees 30 blocks instead of 6.
+__device__ float tf_g_expert_mid6[TF_G_EXPERTS * TF_G_MAX_MID];
+__device__ float tf_g_expert_out6[TF_G_EXPERTS * TF_G_MAX_H];
+
+extern "C" __global__ void __launch_bounds__(TF_G_THREADS) tf_ds41_expert_gate6(
+    const float* x, const unsigned long long* waddrs, float* mid, int H, int MID) {
+    const unsigned e = blockIdx.x, t = threadIdx.x;
+    if (H > TF_G_MAX_H || MID > TF_G_MAX_MID || e >= TF_G_EXPERTS) return;
+    const unsigned uh = unsigned(H), um = unsigned(MID);
+    if ((uh & 7u) != 0 || (um & 7u) != 0) return;
+    const unsigned char* wg = reinterpret_cast<const unsigned char*>(waddrs[3 * e + 0]);
+    const unsigned char* wu = reinterpret_cast<const unsigned char*>(waddrs[3 * e + 1]);
+    for (unsigned r = t; r < um; r += TF_G_THREADS) {
+        const float g = tf_g_vq_row(wg, um, uh, r, x);
+        const float u = tf_g_vq_row(wu, um, uh, r, x);
+        mid[e * um + r] = tf_g_swiglu(g, u);
+    }
+}
+
+extern "C" __global__ void __launch_bounds__(TF_G_THREADS) tf_ds41_expert_down6(
+    const unsigned long long* waddrs, const float* mid, float* out6, int H, int MID) {
+    const unsigned e = blockIdx.x, c = blockIdx.y, t = threadIdx.x;
+    if (H > TF_G_MAX_H || MID > TF_G_MAX_MID || e >= TF_G_EXPERTS) return;
+    const unsigned uh = unsigned(H), um = unsigned(MID);
+    if ((uh & 7u) != 0 || (um & 7u) != 0) return;
+    const unsigned chunks = gridDim.y;
+    const unsigned char* wd = reinterpret_cast<const unsigned char*>(waddrs[3 * e + 2]);
+    const float* m = mid + e * um;
+    const unsigned per = (uh + chunks - 1) / chunks;
+    const unsigned r0 = c * per, r1 = (r0 + per < uh) ? (r0 + per) : uh;
+    for (unsigned r = r0 + t; r < r1; r += TF_G_THREADS) out6[e * uh + r] = tf_g_vq_row(wd, uh, um, r, m);
+}
+
+extern "C" __global__ void __launch_bounds__(TF_G_THREADS) tf_ds41_expert_combine6(
+    const float* out6, const float* coeff, float* combined, int H) {
+    const unsigned t = blockIdx.x * blockDim.x + threadIdx.x;
+    if (t >= unsigned(H)) return;
+    float sum = out6[t] * coeff[0];
+    for (unsigned i = 1; i < (unsigned)TF_G_EXPERTS; ++i) sum += out6[i * unsigned(H) + t] * coeff[i];
+    combined[t] = sum;
+}
+
+// Split-K VQ projection: the reference kernel gives one thread a whole output row (serial over nc/8
+// codebook entries), so a 2304-row projection only ever fills a couple of CUs. Here one warp owns a
+// row: each lane takes every 32nd 8-wide block and the warp tree-reduces. Same arithmetic per element,
+// different summation order (rounded to bf16 afterwards, so parity is preserved in practice).
+extern "C" __global__ void __launch_bounds__(256) tf_ds41_vq_project_fast(
+    const unsigned char* w, unsigned nr, unsigned nc, const float* x, float* y) {
+    const unsigned warp = threadIdx.x >> 5u, lane = threadIdx.x & 31u;
+    const unsigned r = blockIdx.x * 8u + warp;
+    if (r >= nr) return;
+    const unsigned nb = nc / 8u;
+    const unsigned char* ix = w + 32784 + 2 * nr;
+    const float g = tf_g_load_h(w + 32784 + 2 * r);
+    float sum = 0.0f;
+    for (unsigned j = lane; j < nb; j += 32u) {
+        const unsigned b = (r * nb + j) * 11u, k = b / 8u;
+        unsigned v = ix[k] | (unsigned(ix[k + 1]) << 8);
+        if ((b & 7u) > 5u) v |= unsigned(ix[k + 2]) << 16;
+        const unsigned woff = 16 + 16 * ((v >> (b & 7u)) & 2047u);
+        for (unsigned i = 0; i < 8; ++i) sum += (tf_g_load_h(w + woff + 2 * i) * g) * x[8 * j + i];
+    }
+    for (unsigned o = 16; o > 0; o >>= 1) sum += __shfl_down(sum, o);
+    if (lane == 0) y[r] = sum;
 }

@@ -319,6 +319,10 @@ const Gpu = struct {
             break :blk @intFromPtr(f.handle.?);
         };
         if (round_f == 0) std.debug.print("hl: serve kernels without tf_ds41_round_bf16\n", .{});
+        g_vqfast = blk: {
+            const fv = kern.function("tf_ds41_vq_project_fast") catch break :blk 0;
+            break :blk @intFromPtr(fv.handle.?);
+        };
         return .{
             .r = r,
             .ctx = ctx,
@@ -358,6 +362,7 @@ const Scratch = struct {
 };
 var g_scr: ?Scratch = null;
 var g_prof: [10]i64 = @splat(0); // engram, attn, route, experts, finish, head
+var g_vqfast: usize = 0;
 
 fn launchQ4At(gp: *Gpu, waddr: u64, x: []const f32, y: []f32) !void {
     const s = &g_scr.?;
@@ -1038,14 +1043,24 @@ fn experts(gp: *Gpu, a: std.mem.Allocator, f: std.Io.File, io: std.Io, lw: *cons
                 try pa.add(@as(u32, H));
                 try pa.add(bufs.dx.base());
                 try pa.add(bufs.exp_g.base());
-                try gpu.launch(gp.proj, .{ .grid = .{ .x = MID / 64 }, .block = .{ .x = 64 } }, gp.s, &pa);
+                if (g_vqfast != 0) {
+                    const fp: Function = .{ .r = gp.rms.r, .handle = @ptrFromInt(g_vqfast) };
+                    try gpu.launch(fp, .{ .grid = .{ .x = @intCast((MID + 7) / 8) }, .block = .{ .x = 256 } }, gp.s, &pa);
+                } else {
+                    try gpu.launch(gp.proj, .{ .grid = .{ .x = MID / 64 }, .block = .{ .x = 64 } }, gp.s, &pa);
+                }
             } else if (proj == .up) {
                 try pa.add(waddr);
                 try pa.add(@as(u32, MID));
                 try pa.add(@as(u32, H));
                 try pa.add(bufs.dx.base());
                 try pa.add(bufs.exp_u.base());
-                try gpu.launch(gp.proj, .{ .grid = .{ .x = MID / 64 }, .block = .{ .x = 64 } }, gp.s, &pa);
+                if (g_vqfast != 0) {
+                    const fp: Function = .{ .r = gp.rms.r, .handle = @ptrFromInt(g_vqfast) };
+                    try gpu.launch(fp, .{ .grid = .{ .x = @intCast((MID + 7) / 8) }, .block = .{ .x = 256 } }, gp.s, &pa);
+                } else {
+                    try gpu.launch(gp.proj, .{ .grid = .{ .x = MID / 64 }, .block = .{ .x = 64 } }, gp.s, &pa);
+                }
                 var aa: gpu.Args = .{};
                 try aa.add(bufs.exp_g.base());
                 try aa.add(bufs.exp_u.base());
@@ -1058,7 +1073,12 @@ fn experts(gp: *Gpu, a: std.mem.Allocator, f: std.Io.File, io: std.Io, lw: *cons
                 try pa.add(@as(u32, MID));
                 try pa.add(bufs.exp_mid.base());
                 try pa.add(try bufs.combined.address(k * H * 4));
-                try gpu.launch(gp.proj, .{ .grid = .{ .x = H / 64 }, .block = .{ .x = 64 } }, gp.s, &pa);
+                if (g_vqfast != 0) {
+                    const fp: Function = .{ .r = gp.rms.r, .handle = @ptrFromInt(g_vqfast) };
+                    try gpu.launch(fp, .{ .grid = .{ .x = @intCast((H + 7) / 8) }, .block = .{ .x = 256 } }, gp.s, &pa);
+                } else {
+                    try gpu.launch(gp.proj, .{ .grid = .{ .x = H / 64 }, .block = .{ .x = 64 } }, gp.s, &pa);
+                }
             }
         }
     }
