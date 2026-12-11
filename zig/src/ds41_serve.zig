@@ -372,6 +372,8 @@ const Scratch = struct {
 var g_scr: ?Scratch = null;
 var g_prof: [10]i64 = @splat(0); // engram, attn, route, experts, finish, head
 var g_vqfast: usize = 0;
+// attn rounded the product on the device and left it there for oaOb.
+var g_ctxdev: bool = false;
 var g_engfast: usize = 0;
 
 fn launchQ4At(gp: *Gpu, waddr: u64, x: []const f32, y: []f32) !void {
@@ -631,10 +633,18 @@ fn attn(gp: *Gpu, state: *State, c: *const Cfg, l: usize, pos: usize, queries: *
     try args.add(s.dc.base());
     try args.add(@as(c_int, @intCast(comp.len)));
     try gpu.launch(gp.swa, .{ .grid = .{ .x = 64 }, .block = .{ .x = 256 } }, gp.s, &args);
-    try gp.s.synchronize();
-    try s.dst.download(0, s.hctx.bytes[0 .. context.len * 4]);
-    @memcpy(std.mem.sliceAsBytes(context), s.hctx.bytes[0 .. context.len * 4]);
-    for (context) |*v| v.* = roundBF16(v.*);
+    if (gp.round_f != 0) {
+        // Round where it lives and leave it on the device for oaOb. The 128 KB download plus the
+        // 128 KB upload oaOb then did was the bulk of attention's cost on this box.
+        try launchRound(gp, s.dst.base(), 64 * KV);
+        g_ctxdev = true;
+    } else {
+        try gp.s.synchronize();
+        try s.dst.download(0, s.hctx.bytes[0 .. context.len * 4]);
+        @memcpy(std.mem.sliceAsBytes(context), s.hctx.bytes[0 .. context.len * 4]);
+        for (context) |*v| v.* = roundBF16(v.*);
+        g_ctxdev = false;
+    }
 }
 
 fn project(gp: *Gpu, w: Buffer, x: *const [H]f32, out: []f32) !void {
@@ -646,9 +656,10 @@ fn oaOb(gp: *Gpu, lw: *const LayerW, context: *const [64 * KV]f32, out: *[H]f32)
     // (was eight upload+launch+sync+download round trips per layer).
     const s = &g_scr.?;
     var midv: [8192]f32 = undefined;
-    try s.dctx.upload(0, std.mem.asBytes(context));
+    if (!g_ctxdev) try s.dctx.upload(0, std.mem.asBytes(context));
+    const cbase = if (g_ctxdev) s.dst.base() else s.dctx.base();
     for (0..8) |i| {
-        try enqueueQ4Dev(gp, try lw.oa.address(i * oaGroupBytes), s.dctx.base() + i * 4096 * 4, 4096, s.dmid.base() + i * 1024 * 4, 1024);
+        try enqueueQ4Dev(gp, try lw.oa.address(i * oaGroupBytes), cbase + i * 4096 * 4, 4096, s.dmid.base() + i * 1024 * 4, 1024);
     }
     if (gp.round_f != 0) {
         // Round mid on the device: one launch instead of sync + 32 KB down + 32 KB up.
