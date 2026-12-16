@@ -1,6 +1,6 @@
 # QwenCoin fleet model index
 
-One row per model repo under [huggingface.co/staccs](https://huggingface.co/staccs), from the fleet index of 2026-12-09 plus each repo's file list and config. Every repo's README carries the same facts in a top and bottom bookend.
+One row per model repo under [huggingface.co/staccs](https://huggingface.co/staccs), from the fleet index of 2026-12-16 plus each repo's file list and config. Every repo's README carries the same facts in a top and bottom bookend.
 
 - Fit columns are for the smallest weight set in the repo, plus an fp16 KV estimate at 8,192 tokens where a config gives one. Budgets are tier size minus 2 GiB for 24 GB and 36 GB, and the measured 107.87 GiB HIP pool for the 128 GB Strix Halo.
 - Circuits mode is read from each repo's `qwencoin-circuits.json`. No repo has one yet, so every row is `pending bake`.
@@ -49,6 +49,7 @@ One row per model repo under [huggingface.co/staccs](https://huggingface.co/stac
 | [`Llama-3_3-Nemotron-Super-49B-v1_5-lecore-GGUF`](https://huggingface.co/staccs/Llama-3_3-Nemotron-Super-49B-v1_5-lecore-GGUF) | nvidia/Llama-3_3-Nemotron-Super-49B-v1_5 | no | lecore-mix, Q4_K_M | 18.37 | yes / yes / yes | pending bake |
 | [`Llama-3_3-Nemotron-Super-49B-v1_5-lecore-hrr`](https://huggingface.co/staccs/Llama-3_3-Nemotron-Super-49B-v1_5-lecore-hrr) | nvidia/Llama-3_3-Nemotron-Super-49B-v1_5 | no | none | - | n/a | pending bake |
 | [`Llama-3_3-Nemotron-Super-49B-v1_5-lecore-mlx`](https://huggingface.co/staccs/Llama-3_3-Nemotron-Super-49B-v1_5-lecore-mlx) | nvidia/Llama-3_3-Nemotron-Super-49B-v1_5 | no | safetensors | 18.16 | yes / yes / yes | pending bake |
+| [`Loyal-6GB-Qwencoin-GGUF`](https://huggingface.co/staccs/Loyal-6GB-Qwencoin-GGUF) | LoyalAI/loyal-6gb | no | TQ1_0 | 5.74 | yes / yes / yes | pending bake |
 | [`Lumine2-Qwencoin`](https://huggingface.co/staccs/Lumine2-Qwencoin) | LumineResearch/Lumine2 | no | safetensors | 17.98 | yes / yes / yes | pending bake |
 | [`MiniCPM5-15B-A2.5B-Qwencoin`](https://huggingface.co/staccs/MiniCPM5-15B-A2.5B-Qwencoin) | openbmb/MiniCPM5-15B-A2.5B | no | safetensors | 27.95 | no / yes / yes | pending bake |
 | [`Muse-Glimmer-30B-lecore-GGUF`](https://huggingface.co/staccs/Muse-Glimmer-30B-lecore-GGUF) | meta-models/Muse-Glimmer-30B | no | lecore-mix, Q4_K_M | 14.76 | yes / yes / yes | pending bake |
