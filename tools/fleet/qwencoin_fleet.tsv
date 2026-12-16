@@ -91,3 +91,4 @@ model	staccs/prelude-base-Qwencoin	9093567488	text-generation
 model	staccs/QwQ-32B-lecore-hrr		text-generation
 model	staccs/cadence-9b-Qwencoin	8953803264	text-generation
 model	staccs/Loyal-6GB-Qwencoin-GGUF	26895998464	text-generation	6 GB ternary 27B (Qwen3.8-27B, 262K ctx) + Qwencoin companion sidecar stack (open bake)
+model	staccs/Qwen3.8-27B-Ablit-Qwencoin-GGUF	27320697856	text-generation	Abliterated Qwen3.8-27B ternary 27B (PTQ1_0, 262K ctx) + Qwencoin companion sidecar stack (open bake)
