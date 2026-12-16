@@ -77,6 +77,7 @@ One row per model repo under [huggingface.co/staccs](https://huggingface.co/stac
 | [`Qwen3.5-9B-Ablit-Qwencoin-GGUF`](https://huggingface.co/staccs/Qwen3.5-9B-Ablit-Qwencoin-GGUF) | DavidAU/Qwen3.5-9B-The-Defiant-Fable-Uncensored-Heretic-NEO-IMATRIX-MAX-MTP-GGUF | yes | IQ4_NL, Q4_K_M, Q6_K, Q8_0 | 6.29 | yes / yes / yes | pending bake |
 | [`Qwen3.5-9B-Qwencoin`](https://huggingface.co/staccs/Qwen3.5-9B-Qwencoin) | Qwen/Qwen3.5-9B | no | Q4_K_M | 5.38 | yes / yes / yes | pending bake |
 | [`Qwen3.6-35B-A3B-Qwencoin`](https://huggingface.co/staccs/Qwen3.6-35B-A3B-Qwencoin) | Qwen/Qwen3.6-35B-A3B | no | safetensors | 66.97 | no / no / yes | pending bake |
+| [`Qwen3.8-27B-Ablit-Qwencoin-GGUF`](https://huggingface.co/staccs/Qwen3.8-27B-Ablit-Qwencoin-GGUF) | huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF | yes | TQ1_0 | 6.16 | yes / yes / yes | pending bake |
 | [`Qwen3.8-27B-lecore-GGUF`](https://huggingface.co/staccs/Qwen3.8-27B-lecore-GGUF) | Qwen/Qwen3.8-27B | no | lecore-mix, Q4_K_M | 14.41 | yes / yes / yes | pending bake |
 | [`Qwen3.8-27B-lecore-mlx`](https://huggingface.co/staccs/Qwen3.8-27B-lecore-mlx) | Qwen/Qwen3.8-27B | no | safetensors | 14.39 | yes / yes / yes | pending bake |
 | [`Qwen3.8-27B-Qwencoin`](https://huggingface.co/staccs/Qwen3.8-27B-Qwencoin) | Qwen/Qwen3.8-27B | no | safetensors | 51.75 | no / no / yes | pending bake |

@@ -12,7 +12,7 @@
 <!-- qwencoin:top -->
 This fork carries the QwenCoin quantized-fleet work: loaders and checks for the models under [Hugging Face staccs](https://huggingface.co/staccs). The items below are in open pull requests on this fork, not in `main`.
 
-90 model repos: 53 quantized, 26 full-precision only, 11 with no weights yet; 13 abliterated. At the smallest weight set in each repo, 44 fit 24 GB, 57 fit 36 GB and 71 fit the 128 GB Strix Halo pool (of 79). Per model: [docs/fleet/models.md](docs/fleet/models.md).
+91 model repos: 54 quantized, 26 full-precision only, 11 with no weights yet; 14 abliterated. At the smallest weight set in each repo, 45 fit 24 GB, 58 fit 36 GB and 72 fit the 128 GB Strix Halo pool (of 80). Per model: [docs/fleet/models.md](docs/fleet/models.md).
 
 | Working | Not yet |
 |---|---|
