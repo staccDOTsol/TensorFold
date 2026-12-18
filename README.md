@@ -15,6 +15,19 @@
 
 # TensorFold
 
+<!-- qwencoin:top -->
+This fork carries the QwenCoin quantized-fleet work: loaders and checks for the models under [Hugging Face staccs](https://huggingface.co/staccs). The items below are in open pull requests on this fork, not in `main`.
+
+91 model repos: 54 quantized, 26 full-precision only, 11 with no weights yet; 14 abliterated. At the smallest weight set in each repo, 45 fit 24 GB, 58 fit 36 GB and 72 fit the 128 GB Strix Halo pool (of 80). Per model: [docs/fleet/models.md](docs/fleet/models.md).
+
+| Working | Not yet |
+|---|---|
+| Fleet index and checker ([#4](https://github.com/staccDOTsol/TensorFold/pull/4)): 93 models, 51 missing a core layer on 2026-12-09 | Circuit mode per checkpoint is read from `qwencoin-circuits.json`; no repo has one, so every model reads `pending bake` |
+| SHA-256 circuit matches hashlib on 15 inputs through the CPU, HIP and MLX entry points ([#5](https://github.com/staccDOTsol/TensorFold/pull/5)) | HIP and MLX run the same f32 rounds as the CPU, not their own GPU kernels. QWork stays a sidecar. A real 35B Qwen4 bake has not run |
+| Quantized GGUF blocks decode: Q6_K, Q5_K, IQ2, IQ3, IQ4_NL, IQ4_XS, MXFP4 ([#6](https://github.com/staccDOTsol/TensorFold/pull/6)) | No token is generated from any GGUF: the layer forward is not served. Inkling NVFP4 loads onto HIP and stops at `Inkling2DecodeNotWired` |
+| Inkling NVFP4 weights copy to the HIP device ([#6](https://github.com/staccDOTsol/TensorFold/pull/6)) | ROCm, MLX and MPS serving of the fleet: coming |
+<!-- /qwencoin:top -->
+
 TensorFold serves language models from a Zig binary on Apple Silicon, AMD GPUs and NVIDIA GPUs.
 The engine reads checkpoints, tokenizes requests and runs Metal, HIP or CUDA kernels directly.
 Serving needs no Python or MLX installation.
@@ -323,3 +336,11 @@ Goose tool calls, original Vulkan versus TensorFold, and per-run settings: [AMD 
 
 **Matched long decode fix:** 4.9 → 39.7 decode tok/s on the same 33,804-token prompt with 8,192 prefill chunk. Both recovered the same exact marker. This is one matched run, not a claim at larger contexts.
 <!-- amd-inkling2-buzz-bench:end -->
+
+<!-- qwencoin:bottom -->
+---
+
+**QwenCoin**: [github.com/staccDOTsol/qwencoin](https://github.com/staccDOTsol/qwencoin) · **TensorFold**: [github.com/staccDOTsol/TensorFold](https://github.com/staccDOTsol/TensorFold) · pay-per-inference over x402 at [aichat.fyi](https://aichat.fyi) · [Hugging Face staccs](https://huggingface.co/staccs) · [GitHub staccDOTsol](https://github.com/staccDOTsol)
+
+Fleet benchmarks measured with llama-bench on a Strix Halo with the HIP backend: Inkling IQ4_NL pp512 556, tg128 33.2 tokens/s; Qwen3.5-9B Q4_K_M pp512 906, tg128 36.2 tokens/s. No other numbers are published here.
+<!-- /qwencoin:bottom -->
