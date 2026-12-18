@@ -36,6 +36,11 @@ pub fn describe(w: *Writer, m: Machine, s: Support) !void {
     if (g.unified) {
         try w.print("{s}", .{name});
         if (g.sm > 0) try w.print(", sm_{d}", .{g.sm});
+        if (g.gfx.len > 0) try w.print(", {s}", .{machine.gfxStem(g.gfx)});
+        // A reported AMD window is not installed RAM (an 8060S hipInfo pool is below both).
+        if (g.memory > 0) return w.print(", {d:.0} GiB reported GPU window, {d:.0} GiB installed, {s}", .{
+            gibs(g.memory), gibs(m.ram), os,
+        });
         return w.print(", {d:.0} GiB unified memory, {s}", .{ gibs(m.ram), os });
     }
     try w.print("{s}", .{name});

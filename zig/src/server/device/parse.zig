@@ -82,6 +82,7 @@ pub fn linux(a: Allocator, arch: []const u8, t: LinuxTexts) !Machine {
                 amd += 1;
                 g.memory = int(d.vram);
                 g.name = if (g.gfx.len > 0) try std.fmt.allocPrint(a, "AMD GPU ({s})", .{g.gfx}) else try std.fmt.allocPrint(a, "AMD GPU ({s})", .{pci});
+                g = machine.withAmd(g);
             },
             else => g.name = try std.fmt.allocPrint(a, "Intel GPU ({s})", .{pci}),
         }
@@ -185,6 +186,7 @@ pub fn windows(a: Allocator, arch: []const u8, r: WindowsReadings) !Machine {
             g = machine.withTable(g);
             if (g.unified) g.memory = 0; // an integrated GB10's small dedicated carve-out is not its memory
         }
+        if (vendor == .amd) g = machine.withAmd(g);
         try gpus.append(a, g);
     }
     m.gpus = gpus.items;

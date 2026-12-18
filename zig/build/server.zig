@@ -288,6 +288,9 @@ pub fn toolHostTests(b: *std.Build, parser: *std.Build.Module, server: *std.Buil
     const quoted = b.addRunArtifact(b.addTest(.{ .root_module = server, .filters = &.{"quoted markers:"} }));
     quoted.has_side_effects = true; // reads TF_TOKENIZER_DIRS on every run
     b.step("test-quoted-markers-host", "Quoted added-token spellings through the chat route with TF_TOKENIZER_DIRS' tokenizers").dependOn(&quoted.step);
+    const gguf_tok = b.addRunArtifact(b.addTest(.{ .root_module = server, .filters = &.{"GGUF tokenizer"} }));
+    gguf_tok.has_side_effects = true;
+    b.step("test-gguf-tokenizer-host", "tokenizer.ggml.* from a Qwen3.5 GGUF encodes Hello like llama.cpp").dependOn(&gguf_tok.step);
 }
 
 /// The server tree's module rooted at `root` over no native engines: the fake server's, or a test among its sources.

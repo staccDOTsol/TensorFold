@@ -1,9 +1,9 @@
 """Weight budgets for the owner's Strix Halo (gfx1151, 128 GiB unified).
 
-Windows follows ``zig/src/hip/admission.zig``: the driver total is the pool
-(WDDM), and the reserve is a 32nd of that pool (at least 1 GiB). The 78 GiB
-default is that driver total. The 4 GiB carve-out is why the pool is 78 GiB
-beside 128 GiB physical; it is recorded and not subtracted again.
+Windows follows ``zig/src/hip/admission.zig`` and ``zig/src/hip/vgm.zig``: the
+driver pool is the measured 107.87 GiB (``10787/100`` GiB), free is 107.72 GiB,
+and the reserve is a 32nd of the pool (at least 1 GiB). That pool is what HIP
+reports on the 96 GiB UMA carve-out; it is not a second subtraction.
 
 Linux follows ``sourceOf``: a HIP total that matches dedicated VRAM is the
 firmware carve-out. A larger total is GTT, and the budget is then MemAvailable
@@ -17,7 +17,8 @@ from dataclasses import dataclass
 GIB = 1024 ** 3
 MIB = 1024 ** 2
 
-WINDOWS_HIP_ADDRESSABLE = 78 * GIB
+WINDOWS_HIP_ADDRESSABLE = (10787 * GIB) // 100
+WINDOWS_HIP_FREE = (10772 * GIB) // 100
 WINDOWS_CARVEOUT = 4 * GIB
 PHYSICAL = 128 * GIB
 
@@ -55,13 +56,13 @@ class Budget:
 
 
 def strix_halo_windows() -> Probe:
-    """Owner's box as Windows reports it to HIP: 78 GiB addressable, 128 GiB physical."""
+    """Owner's box as Windows HIP reports it: 107.87 GiB pool, 107.72 GiB free, 128 GiB physical."""
     return Probe(
         os="windows",
         gfx="gfx1151",
         physical=PHYSICAL,
         hip_total=WINDOWS_HIP_ADDRESSABLE,
-        hip_free=WINDOWS_HIP_ADDRESSABLE,
+        hip_free=WINDOWS_HIP_FREE,
         dedicated_vram=WINDOWS_CARVEOUT,
         carveout=WINDOWS_CARVEOUT,
         integrated=True,

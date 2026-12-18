@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from classify import classify
 from compat import assess
-from memory import GIB, Probe, rocm_budget, strix_halo_linux, strix_halo_windows
+from memory import GIB, WINDOWS_HIP_ADDRESSABLE, WINDOWS_HIP_FREE, Probe, rocm_budget, strix_halo_linux, strix_halo_windows
 from selection import rank_variants, select, select_base
 
 WINDOWS = strix_halo_windows()
@@ -39,10 +39,10 @@ def _src(**kwargs):
 class MemoryTests(unittest.TestCase):
     def test_windows_budget_is_the_hip_pool(self):
         budget = rocm_budget(WINDOWS)
-        self.assertEqual(budget.total, 78 * GIB)
-        self.assertEqual(budget.room, 78 * GIB - (78 * GIB // 32))
-        self.assertLess(budget.room, 80 * GIB)
-        self.assertGreater(budget.room, 70 * GIB)
+        self.assertEqual(budget.total, WINDOWS_HIP_ADDRESSABLE)
+        self.assertEqual(budget.room, WINDOWS_HIP_FREE - (WINDOWS_HIP_ADDRESSABLE // 32))
+        self.assertGreater(budget.room, 100 * GIB)
+        self.assertLess(budget.room, WINDOWS_HIP_ADDRESSABLE)
         self.assertNotEqual(budget.total, WINDOWS.physical)
 
     def test_linux_gtt_is_not_the_carveout(self):
@@ -59,13 +59,24 @@ class MemoryTests(unittest.TestCase):
         self.assertGreater(wide.room, 90 * GIB)
         self.assertGreater(wide.room, small.room)
 
-    def test_eighty_gib_fits_linux_and_misses_windows(self):
-        profile = classify(_src(repo="staccs/Qwen3.5-9B-Qwencoin", used_storage=80 * GIB))
+    def test_past_the_measured_pool_misses_windows_and_the_receipt_gtt(self):
+        profile = classify(_src(repo="staccs/Qwen3.5-9B-Qwencoin", used_storage=110 * GIB))
         windows = assess(profile, "rocm", WINDOWS)
         linux = assess(profile, "rocm", LINUX)
         self.assertEqual(windows.status, "too big")
         self.assertIn("Linux GTT", windows.note)
-        self.assertEqual(linux.status, "native")
+        self.assertEqual(linux.status, "too big")
+
+    def test_a_windows_miss_names_linux_when_that_gtt_still_fits(self):
+        wide = Probe(
+            os="linux", gfx="gfx1151", integrated=True,
+            hip_total=120 * GIB, hip_free=120 * GIB, dedicated_vram=512 * 1024 * 1024,
+            mem_total=160 * GIB, mem_available=150 * GIB,
+        )
+        profile = classify(_src(repo="staccs/Qwen3.5-9B-Qwencoin", used_storage=110 * GIB))
+        windows = assess(profile, "rocm", WINDOWS, linux=wide)
+        self.assertEqual(windows.status, "too big")
+        self.assertIn("within the Linux GTT", windows.note)
 
 
 class SelectTests(unittest.TestCase):
@@ -122,7 +133,7 @@ class SelectTests(unittest.TestCase):
         self.assertEqual(assess(three, "mlx", mac).status, "needs new kernel")
 
     def test_cpu_when_the_hip_pool_cannot_hold_the_file(self):
-        source = _src(repo="staccs/Qwen3.5-2B-qwencoin", used_storage=80 * GIB)
+        source = _src(repo="staccs/Qwen3.5-2B-qwencoin", used_storage=110 * GIB)
         decision = select(source["repo"], machine=WINDOWS, source=source)
         self.assertEqual(decision.backend, "cpu")
         self.assertEqual(decision.status, "native")
@@ -170,10 +181,10 @@ class SelectTests(unittest.TestCase):
         self.assertIn(huge.repo, picked.considered)
 
     def test_physical_ram_does_not_admit_a_model_the_hip_pool_rejects(self):
-        profile = classify(_src(repo="staccs/Qwen3.5-9B-Qwencoin", used_storage=100 * GIB))
+        profile = classify(_src(repo="staccs/Qwen3.5-9B-Qwencoin", used_storage=110 * GIB))
         self.assertGreater(WINDOWS.physical, profile.weight_bytes)
         decision = select(profile.repo, machine=WINDOWS, source=_src(
-            repo=profile.repo, used_storage=100 * GIB,
+            repo=profile.repo, used_storage=110 * GIB,
         ))
         self.assertNotEqual(decision.backend, "rocm")
         self.assertEqual(decision.assessments["rocm"], "too big")

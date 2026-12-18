@@ -46,6 +46,9 @@ pub const Engine = struct {
     drafted: u64 = 0,
     accepted: u64 = 0,
     shared_rounds: u64 = 0,
+    reprobe_clock: u64 = 0, // shared rounds with a stream eligible to re-probe (shared_reprobe.zig)
+    reprobe_round: u64 = 0, // reprobe_clock at the last zero-grant re-probe
+    reprobe_spacing: u64 = 0, // eligible shared rounds between re-probes now (0: reprobe_after / 2)
     late: @import("late_draft.zig").State = .{},
     alone: bool = true, // this step has one live stream: its copies may take their ramp
     lone_kept: [2][lone_costs.bands]?lone_costs.Kept = @splat(@splat(null)), // the newest lone calibrations, greedy then sampled, a band each
@@ -207,6 +210,9 @@ pub const Engine = struct {
 
     /// One stream's round: verify pending and drafted tokens together, keep drafts to the first mismatch.
     fn familyRound(e: *Engine, s: *Stream, copied: ?win.Copy) !Result {
+        if (comptime @import("profile").round_attribution.enabled) if (e.backend.round_observer) |o| if (o.begin) |begin| begin(o.ptr, &.{s});
+        errdefer if (comptime @import("profile").round_attribution.enabled) if (e.backend.round_observer) |o| if (o.abort) |abort| abort(o.ptr);
+        if (comptime @import("profile").round_attribution.enabled) if (e.clock.vtable.policy != null) e.clock.policy(.round, @import("policy_clock.zig").roundKey(&.{s}));
         e.clock.start();
         try e.late.flush(e, Engine.askDrafts);
         const priced = s.priced;
@@ -266,6 +272,10 @@ pub const Engine = struct {
             try e.rule.observeOverheadAt(1, round_ctx, rows, ms, s.sampling != null, 0.0);
         }
         if (e.backend.round_observer != null) e.backend.observed(&.{o.path});
+        if (comptime @import("profile").round_attribution.enabled) if (e.clock.vtable.policy != null) {
+            e.clock.policy(.commit, @import("policy_clock.zig").roundKey(&.{s}));
+            e.clock.policy(.done, 0);
+        };
         return .{ .rows = @intCast(rows), .keep = @intCast(o.path.len), .got = o.got };
     }
 
@@ -303,7 +313,7 @@ pub const Engine = struct {
                 const own: usize = own_end - 1;
                 if (p.kind == .copy) {
                     win.observeCopied(e, s, p.recalled, own_kept, own);
-                    if (e.alone) {
+                    if (e.alone or e.cfg.shared_copy_ramp) {
                         const width = s.copy_width orelse e.cfg.first_copy;
                         s.copy_width = if (own_kept == own) @min(e.cfg.max_copy, 2 * width + 1) else e.cfg.first_copy;
                     }
@@ -370,6 +380,8 @@ pub const Engine = struct {
             committed.shrinkRetainingCapacity(c);
             try committed.append(a, try s.startClose(e.gpa));
         }
+        if (comptime @import("profile").round_attribution.enabled) if (e.backend.round_observer) |o| if (o.publish) |mark| mark(o.ptr, true);
+        defer if (comptime @import("profile").round_attribution.enabled) if (e.backend.round_observer) |o| if (o.publish) |mark| mark(o.ptr, false);
         s.rounds += 1;
         var committed_rows: []LogRow = &.{};
         if (rows_lp.len > 0) {
@@ -391,6 +403,7 @@ pub const Engine = struct {
             f("path", .{ .u32s = path }),                             f("got", .{ .u32s = got }),
             f("cut", if (cut) |c| int(c) else .null),
         });
+        if (comptime @import("profile").round_attribution.enabled) if (e.backend.round_observer) |o| if (o.committed) |record| record(o.ptr, s, @tagName(p.kind), tokens.len, path, got);
         @import("round_receipt.zig").emit(s.id, @tagName(p.kind), tokens, sampled, path, got);
         return .{ .got = got, .path = path, .cut = cut, .follow = committed.items[0..keep] };
     }

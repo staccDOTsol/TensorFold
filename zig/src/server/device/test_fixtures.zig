@@ -121,6 +121,15 @@ pub const strix_halo: parse.LinuxTexts = .{
     .kfd = &.{ "cpu_cores_count 32\nsimd_count 0\ngfx_target_version 0\n", "cpu_cores_count 0\nsimd_count 80\ngfx_target_version 110501\n" },
 };
 
+/// Windows 11 on a Ryzen AI Max+ 395: DXGI's 4 GiB dedicated figure is the BIOS carve-out.
+pub const windows_8060s: parse.WindowsReadings = .{
+    .cpu = "AMD Ryzen AI MAX+ 395",
+    .build = "26100",
+    .cores = 32,
+    .ram = 128 << 30,
+    .adapters = &.{.{ .name = "AMD Radeon 8060S Graphics", .vendor = 0x1002, .device = 0x1586, .memory = 4 << 30 }},
+};
+
 /// Windows 11 with an RTX 5090, as DXGI lists it: the card, then the Basic Render Driver (software).
 pub const rtx5090: parse.WindowsReadings = .{
     .cpu = "AMD Ryzen 9 9950X3D 16-Core Processor           ",

@@ -1,32 +1,12 @@
 //! Host-only MXFP4: 32 E2M1 values in 16 bytes and one UE8M0 scale, with explicit nibble order.
 const std = @import("std");
 const st = @import("safetensors");
+const codec = @import("mxfp4_codec.zig");
 
-pub const Order = enum { low_first, high_first };
-pub const group = 32;
-
-/// The finite UE8M0 code denotes 2^(code-127); 255 is the reserved NaN scale.
-pub fn scale64(code: u8) error{BadMxfp4Scale}!f64 {
-    if (code == 255) return error.BadMxfp4Scale;
-    return @bitCast((@as(u64, code) + 896) << 52);
-}
-
-fn code64(code: u8) f64 {
-    const magnitude = [8]f64{ 0, 0.5, 1, 1.5, 2, 3, 4, 6 };
-    const value = magnitude[code & 7];
-    return if (code & 8 != 0) -value else value;
-}
-
-fn nibble(byte: u8, column: usize, order: Order) u8 {
-    const low = (column % 2 == 0) == (order == .low_first);
-    return if (low) byte & 15 else byte >> 4;
-}
-
-/// Decode as FP64, preserving signed zero and finite products beyond FP32's range. No checkpoint is requantized.
-pub fn decodeBlock(bytes: *const [16]u8, scale: u8, order: Order, out: *[32]f64) !void {
-    const factor = try scale64(scale);
-    for (out, 0..) |*value, i| value.* = code64(nibble(bytes[i / 2], i, order)) * factor;
-}
+pub const Order = codec.Order;
+pub const group = codec.group;
+pub const scale64 = codec.scale64;
+pub const decodeBlock = codec.decodeBlock;
 
 /// Borrowed stored tensors [E,N,K/32,16] and [E,N,K/32]; the caller retains their bytes.
 pub const Host = struct {
@@ -59,7 +39,7 @@ pub const Host = struct {
         if (expert >= h.experts or index >= h.rows or column >= h.columns()) return error.BadMxfp4Index;
         const block = (expert * h.rows + index) * h.groups + column / group;
         const byte = h.blocks[block * 16 + (column % group) / 2];
-        return code64(nibble(byte, column, h.order)) * try scale64(h.scales[block]);
+        return codec.code64(codec.nibble(byte, column, h.order)) * try scale64(h.scales[block]);
     }
 
     pub fn row(h: Host, expert: usize, index: usize, out: []f64) !void {

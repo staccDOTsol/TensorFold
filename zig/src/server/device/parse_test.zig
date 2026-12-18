@@ -86,8 +86,10 @@ test "device scan: WSL is told by its kernel, and an AMD APU's gfx target comes 
     try t.expectEqual(@as(usize, 1), a.gpus.len);
     try t.expectEqual(machine.Vendor.amd, a.gpus[0].vendor);
     try t.expectEqualStrings("gfx1151", a.gpus[0].gfx);
-    try t.expectEqualStrings("AMD GPU (gfx1151)", a.gpus[0].name);
-    try t.expectEqual(@as(u64, 96) << 30, a.gpus[0].memory);
+    try t.expectEqualStrings("AMD Radeon 8060S", a.gpus[0].name);
+    try t.expect(a.gpus[0].unified);
+    try t.expectEqual(@as(u64, 96) << 30, a.gpus[0].memory); // the reported window stays; it is not installed RAM
+    try t.expectEqualStrings("AMD Radeon 8060S (Strix Halo)", machine.platform(a).?);
 }
 
 test "device scan: Windows' DXGI adapters, the software renderer left out, an integrated GB10's carve-out dropped" {
@@ -107,6 +109,11 @@ test "device scan: Windows' DXGI adapters, the software renderer left out, an in
     try t.expect(s.gpus[0].unified);
     try t.expectEqual(@as(u64, 0), s.gpus[0].memory);
     try t.expectEqual(@as(u32, 121), s.gpus[0].sm);
+    const halo = try parse.windows(arena.allocator(), "x86_64", fx.windows_8060s);
+    try t.expectEqualStrings("gfx1151", halo.gpus[0].gfx);
+    try t.expect(halo.gpus[0].unified);
+    try t.expectEqual(@as(u64, 4) << 30, halo.gpus[0].memory);
+    try t.expectEqual(machine.Source.table, halo.gpus[0].source);
 }
 
 test "device scan: the name table matches whole words and keeps model numbers apart" {
