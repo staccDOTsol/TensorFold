@@ -65,8 +65,11 @@ def _sigmoid(x):
 
 
 def gqa(q, k, v):
-    """Causal grouped-query attention. q is (seq, heads, dim), k and v are (seq, kv_heads, dim)."""
-    seq, heads, dim = q.shape
+    """Causal grouped-query attention. q is the new rows; k and v may already hold the cache."""
+    new, heads, dim = q.shape
+    total = k.shape[0]
+    if total < new:
+        raise UnsupportedDtype(f"KV length {total} is shorter than the query length {new}")
     kv_heads = k.shape[1]
     if heads % kv_heads:
         raise UnsupportedDtype(f"head count {heads} is not a multiple of kv heads {kv_heads}")
@@ -75,8 +78,10 @@ def gqa(q, k, v):
     v = np.repeat(v, rep, axis=1)
     scale = np.float32(1) / np.sqrt(np.float32(dim))
     scores = np.matmul(q.transpose(1, 0, 2), k.transpose(1, 2, 0)) * scale
-    mask = np.triu(np.full((seq, seq), np.float32(-1e30)), k=1)
-    scores = scores + mask
+    past = total - new
+    rows = past + np.arange(new)
+    blocked = np.arange(total)[None, :] > rows[:, None]
+    scores = scores + np.where(blocked, np.float32(-1e30), np.float32(0))
     scores = scores - scores.max(axis=-1, keepdims=True)
     weights = np.exp(scores)
     weights = weights / weights.sum(axis=-1, keepdims=True)
@@ -162,35 +167,65 @@ def shape_from_tensors(names, metadata):
     return QwenShape(layers, 0, 0, heads, kv_heads, head_dim, 0, eps, theta, tied, qk_norm)
 
 
-def forward(get, shape, tokens):
-    """Greedy-prefill logits, float32, shape (seq, vocab). `get` returns a float array by tensor name."""
+class KVCache:
+    """K and V already consumed. `pos` is the next absolute RoPE position."""
+
+    def __init__(self, shape):
+        self.k = [np.zeros((0, shape.kv_heads, shape.head_dim), np.float32) for _ in range(shape.layers)]
+        self.v = [np.zeros((0, shape.kv_heads, shape.head_dim), np.float32) for _ in range(shape.layers)]
+        self.pos = 0
+
+
+def step(get, shape, tokens, cache):
+    """Logits for the new tokens. Appends their K and V and does not recompute the prefix."""
     tokens = np.asarray(tokens, dtype=np.int64)
     embed = np.asarray(get("token_embd.weight"), dtype=np.float32)
     x = embed[tokens]
-    positions = np.arange(tokens.shape[0])
+    positions = np.arange(cache.pos, cache.pos + tokens.shape[0])
     for layer in range(shape.layers):
         prefix = f"blk.{layer}."
         normed = rms_norm(x, get(prefix + "attn_norm.weight"), shape.eps)
-        q = (normed @ np.asarray(get(prefix + "attn_q.weight"), dtype=np.float32).T).reshape(-1, shape.heads, shape.head_dim)
-        k = (normed @ np.asarray(get(prefix + "attn_k.weight"), dtype=np.float32).T).reshape(-1, shape.kv_heads, shape.head_dim)
-        v = (normed @ np.asarray(get(prefix + "attn_v.weight"), dtype=np.float32).T).reshape(-1, shape.kv_heads, shape.head_dim)
+        q = _proj(normed, get(prefix + "attn_q.weight"), shape.heads, shape.head_dim)
+        k = _proj(normed, get(prefix + "attn_k.weight"), shape.kv_heads, shape.head_dim)
+        v = _proj(normed, get(prefix + "attn_v.weight"), shape.kv_heads, shape.head_dim)
         if shape.qk_norm:
             q = rms_norm(q, get(prefix + "attn_q_norm.weight"), shape.eps)
             k = rms_norm(k, get(prefix + "attn_k_norm.weight"), shape.eps)
         q, k = rope(q, k, positions, shape.rope_theta)
-        attn = gqa(q, k, v).reshape(tokens.shape[0], -1)
-        x = x + attn @ np.asarray(get(prefix + "attn_output.weight"), dtype=np.float32).T
+        k_all = np.concatenate([cache.k[layer], k], axis=0)
+        v_all = np.concatenate([cache.v[layer], v], axis=0)
+        attn = gqa(q, k_all, v_all).reshape(tokens.shape[0], -1)
+        cache.k[layer] = k_all
+        cache.v[layer] = v_all
+        out_w = np.asarray(get(prefix + "attn_output.weight"), dtype=np.float32)
+        x = x + attn @ out_w.T
         normed = rms_norm(x, get(prefix + "ffn_norm.weight"), shape.eps)
-        x = x + swiglu(normed, get(prefix + "ffn_gate.weight"), get(prefix + "ffn_up.weight"), get(prefix + "ffn_down.weight"))
+        x = x + swiglu(
+            normed, get(prefix + "ffn_gate.weight"), get(prefix + "ffn_up.weight"), get(prefix + "ffn_down.weight"),
+        )
+    cache.pos += int(tokens.shape[0])
     x = rms_norm(x, get("output_norm.weight"), shape.eps)
     head_name = "token_embd.weight" if shape.tied else "output.weight"
     return x @ np.asarray(get(head_name), dtype=np.float32).T
 
 
+def _proj(x, weight, heads, head_dim):
+    projected = x @ np.asarray(weight, dtype=np.float32).T
+    return projected.reshape(-1, heads, head_dim)
+
+
+def forward(get, shape, tokens):
+    """Prefill logits, float32, shape (seq, vocab). Same values as one `step` on an empty cache."""
+    return step(get, shape, tokens, KVCache(shape))
+
+
 def greedy(get, shape, tokens, max_tokens):
-    """Append argmax tokens. Returns the full id list, including the prompt."""
+    """Prefill once, then append argmax tokens from the cached K and V."""
     ids = [int(token) for token in tokens]
+    cache = KVCache(shape)
+    logits = step(get, shape, np.asarray(ids, dtype=np.int64), cache)
     for _ in range(max_tokens):
-        logits = forward(get, shape, np.asarray(ids, dtype=np.int64))
-        ids.append(int(np.argmax(logits[-1])))
+        nxt = int(np.argmax(logits[-1]))
+        ids.append(nxt)
+        logits = step(get, shape, np.asarray([nxt], dtype=np.int64), cache)
     return ids
