@@ -2,6 +2,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const api = @import("engine_api");
+const gguf_engine = @import("gguf_engine.zig");
 const Allocator = std.mem.Allocator;
 
 pub const backends: []const []const u8 = &.{"cpu"};
@@ -66,6 +67,8 @@ pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]c
         problem.* = why;
         return null;
     }
+    if (try gguf_engine.open(a, gpa, io, o, problem)) |opened| return opened;
+    if (gguf_engine.isPath(o.dir)) return null;
     if (!std.mem.eql(u8, o.model_type, "qwen3_5")) {
         problem.* = try std.fmt.allocPrint(a, "the CPU engine serves qwen3_5 (Qwen3.5-2B, MLX 4-bit) checkpoints; {s} checkpoints need the Metal or CUDA build", .{o.model_type});
         return null;

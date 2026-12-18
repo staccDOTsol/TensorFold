@@ -575,3 +575,7 @@ test "qwen27 quant: 5-, 6- and 8-bit g64 keep v1.3.4's K split on decode and pro
         }
     };
 }
+
+test {
+    _ = @import("qwen27_inline_sums_test.zig");
+}

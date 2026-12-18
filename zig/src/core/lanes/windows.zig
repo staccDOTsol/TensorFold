@@ -223,7 +223,7 @@ pub fn copyProposal(e: *Engine, s: *Stream) !Copy {
     if (s.proposer) |p| if (!e.alone or e.cfg.lone_copies) {
         // a priced proposer's drafts are as it gives them, its none too: no width, length or match gate, no Recall
         if (p.vtable.priced) return .{ .tokens = p.propose(s.context.items, @min(@as(i64, e.cfg.max_copy), s.draftRoom() - 1)) catch &.{} };
-        const copied = p.proposeAfter(s.context.items, &.{}, most) catch &.{};
+        const copied = p.proposeAfter(s.context.items, &.{}, @min(@as(i64, @import("shared_copy.zig").width(e, s, width)), s.draftRoom() - 1)) catch &.{};
         const least: usize = if (e.alone and e.cfg.context_copies) 1 else 2;
         if (copied.len >= least and p.lastMatch() >= e.cfg.enter_match) return .{ .tokens = copied };
     };
@@ -351,7 +351,7 @@ pub fn allocate(e: *Engine, plans: []Plan) !void {
         for (probs[0][0..counts[0]]) |chance| expected += chance;
         const ms = own.get(1 + @as(i64, counts[0]));
         try trail.event(e, &.{ f("ev", trail.str("lone-price")), f("stream", trail.str(plans[0].stream.id)), f("rows", trail.int(counts[0] + 1)), f("expected", ev.bits(expected)), f("ms", if (ms) |value| ev.bits(value) else .null), f("probe", .{ .bool = trial != null }) });
-    }
+    } else @import("shared_reprobe.zig").keep(e, plans, counts, probs);
     for (plans, counts, probs) |*p, c, pr| {
         if (p.kind == .head) {
             p.stream.granted = c;

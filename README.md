@@ -1,3 +1,9 @@
+<a href="https://fullstacc.fun"><img src="https://fullstacc.fun/hero.svg" alt="FullStacc Radio — Night Shift 24/7. Listen live." width="100%"></a>
+
+▶ **[Listen live — FullStacc Radio 24/7](https://fullstacc.fun)** · [Embed the player](https://fullstacc.fun/embed) · [Stream URL](https://fullstacc.fun/stream)
+
+---
+
 <p align="center">
   <a href="https://ko-fi.com/ashxhart">Help Support TensorFold</a> ·
   <a href="https://x.com/tensorfold_dev">@tensorfold_dev on X</a>
@@ -22,8 +28,8 @@ This fork carries the QwenCoin quantized-fleet work: loaders and checks for the 
 | Inkling NVFP4 weights copy to the HIP device ([#6](https://github.com/staccDOTsol/TensorFold/pull/6)) | ROCm, MLX and MPS serving of the fleet: coming |
 <!-- /qwencoin:top -->
 
-TensorFold serves language models from a Zig binary on Apple Silicon and NVIDIA GPUs.
-The engine reads checkpoints, tokenizes requests and runs Metal or CUDA kernels directly.
+TensorFold serves language models from a Zig binary on Apple Silicon, AMD GPUs and NVIDIA GPUs.
+The engine reads checkpoints, tokenizes requests and runs Metal, HIP or CUDA kernels directly.
 Serving needs no Python or MLX installation.
 
 Building with a coding agent? Have it load the [contributor skill](docs/recipes/SKILL.md) and follow [CONTRIBUTING.md](CONTRIBUTING.md#contributing-with-agents).
@@ -48,7 +54,7 @@ lists the archive's requirements.
 
 ```sh
 sh -c 'set -e
-V=1.4.1
+V=1.4.2
 case "$(uname -m)" in
   aarch64|arm64) PLATFORM=linux-aarch64 ;;
   x86_64) PLATFORM=linux-x86_64 ;;
@@ -59,6 +65,17 @@ curl -fLO "https://github.com/ashhart/TensorFold/releases/download/v$V/tensorfol
 sha256sum -c "tensorfold-$V-$PLATFORM.tar.gz.sha256"
 tar -xzf "tensorfold-$V-$PLATFORM.tar.gz"
 "$PWD/tensorfold-$V-$PLATFORM/bin/tensorfold-native" start --check'
+```
+
+### Linux with an AMD GPU (ROCm)
+
+There is no ROCm release archive. Build the HIP server for the GPU, then ask it what it can see.
+On a Ryzen AI MAX+ 395 (Radeon 8060S, gfx1151) with BIOS VGM at 96 GB, the weight budget is hipInfo's
+107.87 GB pool. Windows may show only the leftover RAM. Quantized checkpoints only. The steps are in [docs/rocm.md](docs/rocm.md).
+
+```sh
+zig build native-hip -Dhip=true -Dhip-arch=gfx1151 -Doptimize=ReleaseFast
+./zig-out/native-hip/bin/tensorfold-native device
 ```
 
 ### Windows with an NVIDIA GPU
@@ -107,6 +124,9 @@ download models, and start and stop local servers through Model Context Protocol
 - [Living Weights (experimental)](docs/living-weights.md): teach a running model new facts in its own weights.
 - [Control vectors](docs/control-vectors.md): steer Qwen3.8-27B on Metal with `--glp FILE` and `--glp-alpha ALPHA`, the vector file's format and how one is brought.
 - [Installation runbook](RUNBOOK.md): macOS and CUDA installation, paired Metal serving and troubleshooting.
+- [ROCm](docs/rocm.md): Linux gfx1151 build, the 8060S memory pool, Windows HIP SDK 7.2, quantized decode.
+- [Backend interface](docs/backend.md): the registry MLX, MPS, ROCm and CPU plug into.
+- [Apple Silicon MLX and MPS](docs/apple-silicon.md): quantized mlx-lm and PyTorch MPS backends for a 36 GB Mac.
 - [Windows](docs/WINDOWS.md), [TensorFold Web](docs/web.md) and [the Mac app](app/README.md).
 - [API](docs/api.md), [Cortheon mode](docs/cortheon.md) and [known issues](docs/known-issues.md).
 - [Claude Code](docs/claude-code.md): point it at a local server, name its model, and keep its prompt prefix cacheable.
@@ -304,6 +324,18 @@ Thank you to everyone who has sent TensorFold a pull request, a measurement or a
 [@zweck](https://github.com/zweck).
 
 [docs/credits.md](docs/credits.md) names whose Python engine work each part of the native engine carries.
+
+<!-- amd-inkling2-buzz-bench:start -->
+## AMD Inkling 2 Mini: measured Buzz capacity
+
+Goose tool calls, original Vulkan versus TensorFold, and per-run settings: [AMD benchmark and all runs](https://github.com/staccDOTsol/TensorFold/blob/main/docs/receipts/amd-inkling2-buzz-benchmark.md). These are one-GPU Inkling 2 Mini results, not 594B Inkling 2 Small or a QWork benchmark.
+
+**68.08 generated tok/s** max stable TensorFold aggregate at 2 concurrent requests versus **27.53 tok/s** original-runtime max (2.47x). Radeon 8060S, same input GGUF, warm process, 4K context per slot, greedy, 384-token cap, draft off. Full tables keep rejected and failed runs.
+
+**Context sweep:** 247,560 verified prompt tokens on the controlled exact-recall workload; configured ceiling 262,144 including output. Prefill chunk 8,192 won the matched cold-prompt comparison. This is prefill batching, not multi-request decode batching. All attempts are in the report.
+
+**Matched long decode fix:** 4.9 → 39.7 decode tok/s on the same 33,804-token prompt with 8,192 prefill chunk. Both recovered the same exact marker. This is one matched run, not a claim at larger contexts.
+<!-- amd-inkling2-buzz-bench:end -->
 
 <!-- qwencoin:bottom -->
 ---

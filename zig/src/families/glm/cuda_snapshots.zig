@@ -1,9 +1,11 @@
 //! Prompt-sized snapshots on each rank; the existing chunk grid and the live sequence's layout do not change.
 const std = @import("std");
 const cuda = @import("cuda");
+const drafter_snap = @import("cuda_drafter_snap.zig");
 const types = @import("cuda_engine_types.zig");
 pub const pages = @import("cuda_snapshot_pages.zig");
 pub const layout = @import("cuda_snapshot_layout.zig");
+pub const refs = @import("cuda_snapshot_refs.zig");
 
 pub const Setup = struct { ptr: *anyopaque, run: *const fn (*anyopaque, u64) anyerror!void };
 
@@ -29,7 +31,7 @@ pub fn bytes(e: anytype, at: usize) u64 {
     const head: ?usize = if (e.mtp) @min(e.capacity, std.math.add(usize, at, @import("cuda_state.zig").window_rows) catch return std.math.maxInt(u64)) else null;
     // a paged sequence holds its request's rows: its prefix is counted to the capacity, in a window's bytes
     const n = layout.Plan.size(&e.cur.st, &e.c, e.capacity, at, head, heldPages(e, at)) catch return std.math.maxInt(u64);
-    return pages.rounded(n) catch std.math.maxInt(u64);
+    return pages.rounded(std.math.add(usize, n, drafter_snap.bytes(e)) catch return std.math.maxInt(u64)) catch std.math.maxInt(u64);
 }
 
 pub fn keep(e: anytype) !u64 {
@@ -48,7 +50,10 @@ pub fn keepAs(e: anytype, id: u64) !void {
     const pool = if (e.snap_pages) |*p| p else return error.NoSnapshotCache;
     const profiled = e.prompt_profs[0] != null;
     const started: i96 = if (profiled) std.Io.Clock.awake.now(e.io).toNanoseconds() else 0;
-    const plan = try layout.Plan.init(&e.cur.st, &e.c, e.cur.st.pos, if (e.mtp) e.cur.st.mtp_len else null, heldPages(e, e.cur.st.pos));
+    var plan = try layout.Plan.init(&e.cur.st, &e.c, e.cur.st.pos, if (e.mtp) e.cur.st.mtp_len else null, heldPages(e, e.cur.st.pos));
+    const drafter_from = try drafter_snap.append(e, &plan);
+    const shared_ids = try refs.keep(e, plan.shared);
+    errdefer refs.give(e, shared_ids);
     var lease = try pool.take(plan.len);
     errdefer {
         cuda.completion.drain(e.d, e.stream, "a failed GLM snapshot copy did not drain");
@@ -58,7 +63,7 @@ pub fn keepAs(e: anytype, id: u64) !void {
     errdefer e.gpa.free(cur);
     try pool.move(e.stream, &lease, &plan, true);
     try e.stream.synchronize();
-    e.snaps.putAssumeCapacityNoClobber(id, .{ .lease = lease, .len = plan.len, .pos = e.cur.st.pos, .mtp_len = e.cur.st.mtp_len, .cur = cur, .bases = .{ e.cur.st.base, e.cur.st.mtp_base }, .shared = plan.shared });
+    e.snaps.putAssumeCapacityNoClobber(id, .{ .lease = lease, .len = plan.len, .pos = e.cur.st.pos, .mtp_len = e.cur.st.mtp_len, .cur = cur, .bases = .{ e.cur.st.base, e.cur.st.mtp_base }, .shared = plan.shared, .drafter_from = drafter_from, .shared_ids = shared_ids });
     if (profiled) {
         const wall_ms: f64 = @as(f64, @floatFromInt(std.Io.Clock.awake.now(e.io).toNanoseconds() - started)) / 1e6;
         std.log.info("glm prof snapshot rank={d} slot={d} id={d} pos={d} bytes={d} parts={d} wall_ms={d:.4}", .{ e.share.rank, e.slot, id, e.cur.st.pos, plan.len, plan.count, wall_ms });
@@ -90,31 +95,38 @@ pub fn seal(e: anytype, id: u64, mtp_len: usize, bases: [2]usize, cur: u64) !voi
     if (mtp_len > head) return error.DiskWords;
     const rows = e.cur.st.ring_rows;
     if (!ringHolds(bases[0], s.pos, rows) or !ringHolds(bases[1], mtp_len, rows)) return error.DiskWords;
-    const n = try layout.Plan.size(&e.cur.st, &e.c, e.capacity, s.pos, if (e.mtp) mtp_len else null, s.shared);
+    if (s.cur.len > 64) return error.SnapshotShape;
+    var bits: [64]u1 = @splat(0);
+    for (bits[0..s.cur.len], 0..) |*b, i| b.* = @intCast(cur >> @intCast(i) & 1);
+    const n = try layout.Plan.sizeFor(&e.cur.st, &e.c, e.capacity, s.pos, if (e.mtp) mtp_len else null, s.shared, bits[0..s.cur.len]);
     if (n == 0 or n > s.lease.ids.items.len * pages.page) return error.SnapshotSize;
-    for (s.cur, 0..) |*b, i| b.* = @intCast(cur >> @intCast(i) & 1);
+    @memcpy(s.cur, bits[0..s.cur.len]);
     s.len = n;
     s.mtp_len = mtp_len;
     s.bases = bases;
 }
 
 pub fn restore(e: anytype, id: u64) !void {
+    defer if (e.cur.resume_pin == id) refs.release(e, e.cur);
     const s = e.snaps.getPtr(id) orelse return error.NoKeptState;
     if (s.len == 0) return error.UnsealedState;
     const pool = if (e.snap_pages) |*p| p else return error.NoSnapshotCache;
+    try refs.mapped(e, s);
     // the kept state's own parity picks the half a live-half keep carries; the slot's dead half stays as it is
-    const plan = try layout.Plan.initFor(&e.cur.st, &e.c, s.pos, if (e.mtp) s.mtp_len else null, s.shared, s.cur);
+    var plan = try layout.Plan.initFor(&e.cur.st, &e.c, s.pos, if (e.mtp) s.mtp_len else null, s.shared, s.cur);
+    if (s.drafter_from != null) _ = try drafter_snap.span(e, &plan);
     if (plan.len != s.len) return error.SnapshotSize;
     errdefer cuda.completion.drain(e.d, e.stream, "a failed GLM snapshot restore did not drain");
     try pool.move(e.stream, &s.lease, &plan, false);
     try e.cur.st.restoreHost(e.stream, s.pos, s.mtp_len, s.cur, s.bases);
+    if (s.drafter_from) |from| try drafter_snap.restore(e, from);
     e.cur.in_head = 0;
     try e.stream.synchronize();
 }
 
 /// The pages below `at` the shared prompt store holds (TF_KV_SHARE): a kept state's copy leaves them out.
 fn heldPages(e: anytype, at: usize) usize {
-    return if (e.share_pages) at / @import("cuda_state.zig").page_rows else 0;
+    return if (e.share_pages and e.cur.st.table != 0) at / @import("cuda_state.zig").page_rows else 0;
 }
 
 pub fn holds(e: anytype, id: u64) bool {
@@ -122,6 +134,10 @@ pub fn holds(e: anytype, id: u64) bool {
 }
 
 pub fn drop(e: anytype, id: u64) void {
+    if (e.snaps.getPtr(id)) |s| if (s.borrows > 0) {
+        s.retired = true;
+        return;
+    };
     var kv = e.snaps.fetchRemove(id) orelse return;
     free(e, &kv.value);
     if (e.share.rank == 0 and e.announce == id) {
@@ -132,6 +148,7 @@ pub fn drop(e: anytype, id: u64) void {
 }
 
 pub fn free(e: anytype, s: *types.Snap) void {
+    refs.give(e, s.shared_ids);
     e.snap_pages.?.give(&s.lease);
     e.gpa.free(s.cur);
 }
