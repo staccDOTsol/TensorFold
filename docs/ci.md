@@ -100,8 +100,9 @@ VQ artifacts, and model cards. safetensors, bf16, fp16, and fp32 names are rejec
 schedule, and `workflow_dispatch`. It reads `https://huggingface.co/api/collections?owner=staccs` and
 each collection, about one request per second, and scores quantized, tensorfold (the formats in
 `tools/backend/registry.py`), and deploy (a quantized GGUF or MLX file plus a model card) as core
-layers. The strict job exits 1 when any model is missing a core layer. The baseline job is
-non-blocking and exits 1 only for gaps that are not already in `docs/fleet/fleet_baseline.json`.
+layers. The strict job reports and exits 1 when any model is missing a core layer, but the step
+stays advisory because `docs/fleet/fleet_baseline.json` records known gaps. The baseline job is
+non-blocking and exits 1 only for gaps that are not already in that file.
 Reports are uploaded as markdown and CSV and written to the job summary.
 
 ### Secrets and variables

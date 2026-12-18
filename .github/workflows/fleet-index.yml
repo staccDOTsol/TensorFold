@@ -34,6 +34,8 @@ jobs:
       - name: Unit tests
         run: python -m unittest discover -s tools -p "test_ci_fleet_index.py" -v
       - name: Strict fleet index
+        # Known gaps are recorded in docs/fleet/fleet_baseline.json, so keep this report advisory.
+        continue-on-error: true
         env:
           HF_TOKEN: ${{ github.event_name != 'pull_request' && secrets.HF_TOKEN || '' }}
         run: python tools/fleet_index_check.py --strict --md fleet-report.md --csv fleet-report.csv

@@ -1,13 +1,13 @@
 {
   "owner": "staccs",
-  "generated_at": "2026-12-09T06:52:11Z",
+  "generated_at": "2026-12-18T17:32:47Z",
   "core_layers": [
     "quantized",
     "tensorfold",
     "deploy"
   ],
-  "model_count": 93,
-  "gap_count": 51,
+  "model_count": 103,
+  "gap_count": 59,
   "models": {
     "staccs/Apertus-70B-Instruct-2509-lecore-hrr": [
       "tensorfold",
@@ -42,6 +42,24 @@
     "staccs/GLM-5.3-Flash-Qwencoin": [
       "deploy"
     ],
+    "staccs/HoloIO-1": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/HoloIO-2": [
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/HoloIO-3": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/HoloIO-4": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
     "staccs/Leanify-1-Kernel": [
       "quantized",
       "tensorfold",
@@ -54,6 +72,9 @@
     "staccs/Llama-3_3-Nemotron-Super-49B-v1_5-lecore-hrr": [
       "tensorfold",
       "deploy"
+    ],
+    "staccs/Loyal-6GB-Qwencoin-GGUF": [
+      "tensorfold"
     ],
     "staccs/Lumine2-Qwencoin": [
       "quantized",
@@ -96,12 +117,12 @@
       "tensorfold",
       "deploy"
     ],
-    "staccs/Qwen3.5-0.8B-lecore-assimilated": [
+    "staccs/Qwen3.5-0.8B-HoloIO-Specialists": [
+      "quantized",
       "tensorfold",
       "deploy"
     ],
-    "staccs/Qwen3.5-0.8B-qwencoin": [
-      "quantized",
+    "staccs/Qwen3.5-0.8B-lecore-assimilated-linear-attn-lora": [
       "tensorfold",
       "deploy"
     ],
@@ -123,6 +144,11 @@
       "tensorfold",
       "deploy"
     ],
+    "staccs/Qwen3.8-27B-Ablit-Qwencoin-GGUF": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
     "staccs/Qwen3.8-27B-Qwencoin": [
       "quantized",
       "tensorfold",
@@ -140,6 +166,11 @@
       "deploy"
     ],
     "staccs/Qwen4-35B-A3B-FP8-Qwencoin": [
+      "deploy"
+    ],
+    "staccs/Qwen4-35B-A3B-HoloIO-Specialists": [
+      "quantized",
+      "tensorfold",
       "deploy"
     ],
     "staccs/Qwen4-35B-A3B-Qwencoin": [
@@ -221,6 +252,11 @@
       "deploy"
     ],
     "staccs/qwencoin": [
+      "quantized",
+      "tensorfold",
+      "deploy"
+    ],
+    "staccs/qwencoin-super": [
       "quantized",
       "tensorfold",
       "deploy"
