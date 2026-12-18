@@ -46,10 +46,19 @@ def detect(
     safetensors: dict | None,
     gguf: dict | None,
     library: str,
+    tags: list | None = None,
+    card_text: str = "",
 ) -> list[Hit]:
     """Every format this repo is carrying, quantized hits before a full-precision copy."""
     hits: list[Hit] = []
     low = repo.lower()
+    ggufish = "gguf" in low or library.lower() == "gguf" or any(name.lower().endswith(".gguf") for name in siblings)
+    ternary_tags = {str(tag).lower() for tag in (tags or [])}
+    if ggufish and (
+        "ternary" in ternary_tags
+        or re.search(r"(?<![a-z0-9])p?tq1_0(?![a-z0-9])", low + "\n" + card_text.lower())
+    ):
+        hits.append(Hit("gguf-tq1_0", "quantized", "tags"))
     if re.search(r"(?:^|[-_/])hrr(?:[-_/]|$)", low) or low.endswith("-hrr"):
         hits.append(Hit("lecore-hrr", "quantized", "repo"))
     vq = re.search(r"vq(\d+)([a-z0-9]*)", low)
@@ -141,6 +150,8 @@ def _from_filename(name: str) -> Hit | None:
 def _gguf_name(low: str) -> Hit | None:
     flat = low.replace("-", "_")
     ud = bool(re.search(r"(?:^|[^a-z0-9])ud(?:[^a-z0-9]|$)", flat))
+    if re.search(r"(?:^|[^a-z0-9])p?tq1_0(?:[^a-z0-9]|$)", flat):
+        return Hit(f"gguf-{'ud-' if ud else ''}tq1_0", "quantized", "gguf")
     for quant in _GGUF_QUANTS:
         if re.search(rf"(?:^|[^a-z0-9]){quant}(?:[^a-z0-9]|$)", flat):
             fmt = f"gguf-{'ud-' if ud else ''}{quant}"

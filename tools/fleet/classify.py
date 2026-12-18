@@ -57,11 +57,20 @@ def classify(source: dict) -> Profile:
     gguf = source.get("gguf") if isinstance(source.get("gguf"), dict) else None
     siblings = [str(s) for s in (source.get("siblings") or [])]
     library = str(source.get("library") or "")
-    hits = detect(repo, config, siblings, source.get("safetensors"), gguf, library) if kind == "model" else []
+    hits = detect(
+        repo,
+        config,
+        siblings,
+        source.get("safetensors"),
+        gguf,
+        library,
+        source.get("tags"),
+        str(source.get("card_text") or ""),
+    ) if kind == "model" else []
     hits = _extra_hits(hits, source, siblings)
     primary = choose_primary(hits, repo) if hits else Hit("unknown", "unknown", "none")
     primary = _promote(primary, source)
-    family, engine = family_and_engine(repo, config, gguf) if kind == "model" else ("", None)
+    family, engine = family_and_engine(repo, config, gguf, source.get("tags")) if kind == "model" else ("", None)
     params = _params(source, gguf)
     weight = _weight(primary, gguf, source.get("used_storage"), siblings)
     return Profile(
