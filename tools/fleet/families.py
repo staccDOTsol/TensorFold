@@ -129,7 +129,7 @@ def _family_name(low: str, model_type: str, moe: bool) -> str:
         return "qwen3-coder-moe"
     if model_type == "qwen3_5_moe" or (("qwen3.5" in low or "qwen3-5" in low) and moe):
         return "qwen3.5-moe"
-    if "qwen3.8" in low or "qwen3-8" in low:
+    if "qwen3.8" in low or "qwen3-8" in low or "loyal-6gb" in low:
         return "qwen3.8-dense"
     if model_type in ("qwen3_5", "qwen3_5_text") or "qwen3.5" in low or "qwen3-5" in low:
         return "qwen3.5-dense"

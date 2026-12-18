@@ -182,6 +182,18 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(qwen4.family, "qwen4-moe")
         self.assertIn("rocm", qwen4.card_note)
 
+    def test_loyal_6gb_keeps_its_qwen3_8_base_family_and_tq1_0_format(self):
+        profile = classify(_src(
+            repo="staccs/Loyal-6GB-Qwencoin-GGUF",
+            gguf={"architecture": "qwen35", "totalFileSize": 6 * GIB},
+            library="gguf",
+            tags=["gguf", "ternary", "qwen3.8", "loyal"],
+            card_text="loyal-6gb.gguf ternary decoder (TQ1_0) + Q3_K head",
+        ))
+        self.assertEqual(profile.family, "qwen3.8-dense")
+        self.assertEqual(profile.engine, "qwen3_5")
+        self.assertEqual(profile.format, "gguf-tq1_0")
+
     def test_catalog_roundtrip(self):
         path = ROOT / "docs" / "fleet" / "qwencoin-catalog.json"
         if not path.is_file():
