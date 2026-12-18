@@ -70,6 +70,7 @@ pub const HfText = struct {
 
     /// Loads ``dir``'s tokenizer.json, chat template, special tokens, eos ids; failure reason in `problem` (from `pa`).
     pub fn load(gpa: Allocator, io: std.Io, dir: []const u8, template_override: ?[]const u8, pa: Allocator, problem: *[]const u8) !*HfText {
+        if (dir.len >= 5 and std.ascii.eqlIgnoreCase(dir[dir.len - 5 ..], ".gguf")) return @import("hf_gguf.zig").load(gpa, io, dir, pa, problem);
         const t = try gpa.create(HfText);
         errdefer gpa.destroy(t);
         t.* = .{ .gpa = gpa, .arena = .init(gpa), .tok = undefined };

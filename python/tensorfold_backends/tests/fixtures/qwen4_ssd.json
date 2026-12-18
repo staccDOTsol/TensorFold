@@ -1,0 +1,20 @@
+{
+  "model_type": "qwen4_moe",
+  "text_config": {
+    "model_type": "qwen4_moe_text",
+    "hidden_size": 2048,
+    "num_hidden_layers": 40,
+    "num_attention_heads": 16,
+    "num_key_value_heads": 2,
+    "head_dim": 256,
+    "layer_types": ["linear_attention", "linear_attention", "linear_attention", "full_attention"]
+  },
+  "quantization": {
+    "group_size": 64,
+    "bits": 3,
+    "mode": "affine",
+    "model.embed_tokens": {"bits": 8, "group_size": 64, "mode": "affine"},
+    "lm_head": {"bits": 8, "group_size": 64, "mode": "affine"}
+  },
+  "ssd_ple": {"path": "ple_ngram", "format": "int8_per_row_f16", "head_dim": 128, "row_bytes": 130, "num_heads": 16}
+}

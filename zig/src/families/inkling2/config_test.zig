@@ -122,6 +122,7 @@ test "tiny-inkling2-mini's config.json parses: 18 weight layers, a 6-layer core,
 
 test "a config that is not Inkling 2 is refused by name" {
     try refused(tiny, "\"model_type\": \"inkling2\"", "\"model_type\": \"llama\"", error.NotInkling2, "not an Inkling 2 checkpoint");
+    try refused(tiny, "\"model_type\": \"inkling2\"", "\"model_type\": \"inkling_sha256_sparse\"", error.NotInkling2, "not an Inkling 2 checkpoint");
     try refused(tiny, "Inkling2ForConditionalGeneration", "Inkling2ForCausalLM", error.NotInkling2, "not an Inkling 2 checkpoint");
 }
 

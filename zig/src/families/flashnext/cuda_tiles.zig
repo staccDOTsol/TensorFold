@@ -114,7 +114,7 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
             const up = hc_w.up.native orelse return false;
             return down.mode == .bf16 and up.mode == .bf16 and down.scale == 1.0 and up.scale == 1.0 and streams == 4 and
                 dims % 64 == 0 and down.k == wide and down.n == hc_w.n_down and down.n <= 336 and down.n % 2 == 0 and
-                up.k == low and low == 320 and up.n == wide;
+                up.k == low and (low == 320 or low == 256) and up.n == wide;
         }
 
         /// The down tile whose CTAs take the fewest waves over `sms`.
@@ -178,6 +178,13 @@ pub fn NS(comptime S: flashnext_geom.Shape) type {
         pub fn experts(stream: cuda.Stream, f: cuda.Function, wn: usize, x: u64, x_stride: usize, slot_n: usize, w: u64, kg: usize, nb: usize, plan: cuda.grouped.Plan, out: u64, n: usize, items: usize) !void {
             var a = cuda.experts.Affine4Experts.argsOf(x, x_stride, slot_n, w, kg, nb, plan, out, n);
             try cuda.launch.launch(f, .{ .grid = .{ .x = @intCast(items * cdiv(nb, wn)) }, .block = .{ .x = 256 }, .shared = tk.fexp_smem }, stream, &a);
+        }
+
+        /// `experts` reading scale/bias pairs through `table` when nonzero, otherwise the direct `experts` kernel.
+        pub fn expertsMaybeIdx(stream: cuda.Stream, f: cuda.Function, f_idx: cuda.Function, wn: usize, x: u64, x_stride: usize, slot_n: usize, w: u64, table: u64, kg: usize, nb: usize, plan: cuda.grouped.Plan, out: u64, n: usize, items: usize) !void {
+            if (table == 0) return experts(stream, f, wn, x, x_stride, slot_n, w, kg, nb, plan, out, n, items);
+            var a = cuda.experts.RowsExperts.argsOfIdx(x, x_stride, slot_n, w, table, kg, nb, plan, out, n);
+            try cuda.launch.launch(f_idx, .{ .grid = .{ .x = @intCast(items * cdiv(nb, wn)) }, .block = .{ .x = 256 }, .shared = tk.fexp_idx_smem }, stream, &a);
         }
     };
 }

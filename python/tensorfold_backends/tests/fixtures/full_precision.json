@@ -1,0 +1,5 @@
+{
+  "model_type": "qwen3",
+  "hidden_size": 5120,
+  "torch_dtype": "bfloat16"
+}

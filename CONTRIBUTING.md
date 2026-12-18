@@ -103,6 +103,9 @@ zig build test -Dhip=true
 zig build native-hip -Dhip=true -Dhipcc=/opt/rocm/bin/hipcc -Dhip-arch=gfx1100
 ```
 
+Strix Halo (`gfx1151`) uses the same opt-in with `-Dhip-arch=gfx1151`. Install, the 96 GB VGM pool (107.87 GB), and the quantized
+dequant fallback are in [docs/rocm.md](docs/rocm.md). The backend plug-in point is [docs/backend.md](docs/backend.md).
+
 The default graph omits HIP. Enabling it does not select another backend or change CUDA, Metal or XPU runtime options.
 The HIP backend uses the same shared core and serving contracts. Device qualification remains specific to its
 checkpoint, compiler, runtime and architecture; a host build does not establish those receipts.

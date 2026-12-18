@@ -164,6 +164,12 @@ pub fn select(a: std.mem.Allocator, io: std.Io, env: ?*const std.process.Environ
     if (std.mem.eql(u8, backend, "metal")) if (modelType(parsed.ok)) |mt| if (std.mem.eql(u8, mt, "inkling2_loop")) {
         if (try bundledInklingDrafter(a, io, env, target)) |bundled| return bundled;
     };
+    if (@import("fleet_drafter.zig").sidecar(target)) |repo| {
+        var uncached: []const u8 = "";
+        if (try hub.resolve(a, io, env, repo, &uncached)) |found| {
+            return .{ .dir = found, .name = repo, .automatic = true };
+        }
+    }
     const name = knownDrafter(parsed.ok) orelse return .{};
     var uncached: []const u8 = "";
     const dir = try hub.resolve(a, io, env, name, &uncached) orelse return .{};
