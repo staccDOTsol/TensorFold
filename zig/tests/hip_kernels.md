@@ -28,7 +28,7 @@ Build notes:
 - `-Dhipcc` and `-Dhip-include` as for `hip-gpu-test`.
 - No rocWMMA: the gfx11 matrix-core tile uses the compiler's WMMA builtins, so ROCm packages without
   `rocwmma/rocwmma.hpp` (Ubuntu's ROCm 7.1) build it.
-- `-Dhip-device-lib=<dir>` names ROCm's device bitcode directory. The default is `<rocm>/lib/llvm/amdgcn/bitcode`,
-  TheRock's layout; Arch's ROCm keeps it in `<rocm>/amdgcn/bitcode`, and Ubuntu's packaged HIP in the LLVM clang
-  resource directory (`/usr/lib/llvm-21/lib/clang/21/amdgcn/bitcode` for HIP 7.1).
+- `-Dhip-device-lib=<dir>` names ROCm's device bitcode directory. When that option is unset, a present
+  `<rocm>/amdgcn/bitcode` is used (Windows HIP SDK 7.2 and Arch). Otherwise the default is TheRock's
+  `<rocm>/lib/llvm/amdgcn/bitcode`. Ubuntu's packaged HIP keeps it in the LLVM clang resource directory.
 - No kernel includes rocWMMA, so ROCm packages without its header (Ubuntu's HIP 7.1) build them too.

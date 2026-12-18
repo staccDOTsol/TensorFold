@@ -1,0 +1,15 @@
+# Quantized uploads only. The publisher rejects safetensors, bf16, fp16, and fp32
+# before it contacts Hugging Face. HF_TOKEN is read from the environment and is
+# never written into this file. An empty list publishes nothing.
+namespace: staccs
+models: []
+# - repo: Qwen3.5-9B-Ablit-Qwencoin-GGUF
+#   card: publish/cards/qwen3.5-9b.md
+#   files:
+#     - path: dist/Qwen3.5-9B-Q4_K_M.gguf
+#       repo_path: Qwen3.5-9B-Q4_K_M.gguf
+# - repo: DeepSeek-V4.1-Flash-1017-abliterated-lecore-vq11cal-GGUF
+#   card: publish/cards/ds41-vq.md
+#   files:
+#     - path: dist/model-lecore-vq11cal.gguf
+#       repo_path: model-lecore-vq11cal.gguf

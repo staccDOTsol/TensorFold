@@ -33,14 +33,18 @@ No BF16 or FP16 weight path. The pack stays lecore VQ.
 The GGUF members of the fleet (Q4_K_M, IQ4_NL, Q8_0, and the abliterated quants) can run beside TensorFold
 through llama.cpp's HIP backend. Quantized GGUF only. Do not point it at a BF16 or FP16 weight file.
 
-`scripts/windows/build-llama-cpp-hip.bat` configures `GGML_HIP=ON` and `AMDGPU_TARGETS=gfx1151` against
-HIP SDK 7.2. From a prompt that already has `cl.exe`:
+`scripts/windows/build-llama-cpp-hip.bat` configures `GGML_HIP=ON` and `GPU_TARGETS=gfx1151` against
+HIP SDK 7.2. Current llama.cpp ignores `AMDGPU_TARGETS`. The script uses Ninja and ROCm `clang` / `clang++`:
+the Visual Studio generator's `cl.exe` ignores `--offload-arch`, and then `ggml-hip.dll` is never produced.
+A space in `C:\Program Files\AMD\ROCm\7.2` is split by clang, so the script uses that directory's 8.3 name,
+or a `C:\rocm72` junction when short names are disabled. The build fails if `ggml-hip.dll` is missing.
+`ninja.exe` must be on `PATH`. From a prompt that can create a junction:
 
 ```bat
 git clone --depth 1 https://github.com/ggml-org/llama.cpp
 cd llama.cpp
 ..\TensorFold\scripts\windows\build-llama-cpp-hip.bat
-build-hip\bin\Release\llama-cli.exe -m model-Q4_K_M.gguf -n 32
+build-hip\bin\llama-cli.exe -m model-Q4_K_M.gguf -n 32
 ```
 
 ## Linux

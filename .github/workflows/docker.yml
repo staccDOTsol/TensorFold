@@ -1,0 +1,103 @@
+name: ROCm images
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  image:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: tensorfold-rocm
+            file: docker/rocm-runtime.Dockerfile
+            context: archive
+          - name: llama-cpp-hip
+            file: docker/llama-hip.Dockerfile
+            context: dockerfile
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Assemble the TensorFold source context
+        if: matrix.context == 'archive'
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/tf-ctx
+          mkdir -p /tmp/tf-ctx
+          git archive HEAD | tar -C /tmp/tf-ctx -xf -
+          rm -f /tmp/tf-ctx/.dockerignore
+          rm -rf /tmp/tf-ctx/docs/receipts
+      - name: Image tags
+        id: tags
+        run: |
+          set -euo pipefail
+          image="ghcr.io/staccdotsol/${{ matrix.name }}"
+          {
+            echo "tags<<EOF"
+            echo "${image}:sha-${GITHUB_SHA}"
+            if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+              echo "${image}:main"
+              echo "${image}:latest"
+            fi
+            case "$GITHUB_REF" in
+              refs/tags/*) echo "${image}:${GITHUB_REF_NAME}" ;;
+            esac
+            echo "EOF"
+            if [ "$GITHUB_EVENT_NAME" = "push" ] && { [ "$GITHUB_REF" = "refs/heads/main" ] || [[ "$GITHUB_REF" == refs/tags/* ]]; }; then
+              echo "push=true"
+            else
+              echo "push=false"
+            fi
+          } >> "$GITHUB_OUTPUT"
+      - name: Log in to GHCR
+        if: steps.tags.outputs.push == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build
+        id: image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ matrix.context == 'archive' && '/tmp/tf-ctx' || format('{0}/docker', github.workspace) }}
+          file: ${{ matrix.context == 'archive' && '/tmp/tf-ctx/docker/rocm-runtime.Dockerfile' || format('{0}/docker/llama-hip.Dockerfile', github.workspace) }}
+          platforms: linux/amd64
+          push: ${{ steps.tags.outputs.push == 'true' }}
+          tags: ${{ steps.tags.outputs.tags }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Record the digest
+        if: steps.image.outputs.digest != ''
+        run: echo "ghcr.io/staccdotsol/${{ matrix.name }}@${{ steps.image.outputs.digest }}" | tee digest.txt
+      - name: Upload the digest
+        if: steps.tags.outputs.push == 'true' && steps.image.outputs.digest != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: digest-${{ matrix.name }}
+          path: digest.txt
+          if-no-files-found: error
