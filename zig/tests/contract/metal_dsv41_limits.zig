@@ -45,6 +45,10 @@ pub fn launchOf(a: std.mem.Allocator, device: mtl.Device, d: limits.MetalLaunch,
         const body = sources.dsv41.keyed ++ sources.dsv41.early_filtered;
         return .{ .decl = d, .function = fun, .here = body, .pre_m5 = body };
     }
+    if (std.mem.startsWith(u8, d.name, "dsv41 attn sgmm ")) {
+        if (!assemble) return @as(Launch, undefined);
+        return .{ .decl = d, .function = fun, .here = sources.dsv41.csa2_sgmm, .pre_m5 = sources.dsv41.csa2_sgmm };
+    }
     if (std.mem.startsWith(u8, d.name, "dsv41 attn ")) {
         if (!assemble) return @as(Launch, undefined);
         return .{ .decl = d, .function = fun, .here = sources.dsv41.csa2_attn_dec, .pre_m5 = sources.dsv41.csa2_attn_dec };
@@ -120,6 +124,14 @@ pub fn launchOf(a: std.mem.Allocator, device: mtl.Device, d: limits.MetalLaunch,
     if (std.mem.startsWith(u8, d.name, "dsv41 fp8 rows ")) {
         if (!assemble) return @as(Launch, undefined);
         return .{ .decl = d, .function = fun, .here = sources.dsv41.fp8_rows, .pre_m5 = sources.dsv41.fp8_rows };
+    }
+    if (std.mem.startsWith(u8, d.name, "dsv41 exl3 fast ")) {
+        if (!assemble) return @as(Launch, undefined);
+        return .{ .decl = d, .function = fun, .here = sources.core_exl3_fast, .pre_m5 = sources.core_exl3_fast };
+    }
+    if (std.mem.startsWith(u8, d.name, "dsv41 gate fast ")) {
+        if (!assemble) return @as(Launch, undefined);
+        return .{ .decl = d, .function = fun, .here = sources.dsv41.gate_fast, .pre_m5 = sources.dsv41.gate_fast };
     }
     if (std.mem.startsWith(u8, d.name, "dsv41 exl3 rows ")) {
         if (!assemble) return @as(Launch, undefined);

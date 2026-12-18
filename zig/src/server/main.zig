@@ -201,6 +201,11 @@ pub fn main(init: std.process.Init) !u8 {
     args.drafter = draft.dir;
     args.drafter_name = if (explicit_none) "none" else draft.name;
     if (draft.automatic) log.line("drafter {s}, found in the local cache (--drafter none serves without it)", .{draft.name.?});
+    if (draft.dir == null and !explicit_none and !args.no_drafts and !std.mem.eql(u8, backend, "rocm")) {
+        if (@import("fleet_drafter.zig").pair(dir)) |row| if (row.kind == .mtp) {
+            log.line("fleet drafter: {s} names bundled {s}; no external drafter was attached", .{ row.target, row.draft });
+        };
+    }
     if (args.silence.refusal(model_type) orelse args.redraw.refusal(model_type)) |why| return fail(why);
     // a current device profile's certain facts refuse a model this machine cannot run at all; otherwise nothing changes
     if (device_cli.serveRefusal(a, io, init.environ_map, model_type)) |why| return fail(why);
@@ -340,6 +345,7 @@ fn fail(message: []const u8) u8 {
 }
 
 fn modelType(a: std.mem.Allocator, io: std.Io, dir: []const u8, problem: *[]const u8) ![]const u8 {
+    if (@import("gguf_refusal.zig").isGguf(dir)) return @import("gguf_refusal.zig").modelType(a, io, dir, problem);
     const bytes = (try @import("checkpoint_config").read(a, io, dir, problem)) orelse
         return if (@import("zonos_request").release.present(io, dir)) "zonos3" else "unknown"; // a release without config.json
     const doc = std.json.parseFromSliceLeaky(std.json.Value, a, bytes, .{}) catch return "unknown";

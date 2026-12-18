@@ -124,6 +124,7 @@ pub fn build(b: *std.Build) void {
     server_build.launchHostTests(b, test_step);
     server_build.confidentialXpuHostTests(b, test_step);
     @import("zig/build/qwen4.zig").steps(b, test_step);
+    @import("zig/build/qwen4_ios.zig").steps(b, draft_ids);
     @import("zig/build/qwen4_loop4hc_host.zig").steps(b, test_step);
     @import("zig/build/qwen4_loop4hc_metal.zig").steps(b);
     @import("zig/build/mlx_qwen4.zig").steps(b, optimize, test_step);
@@ -164,6 +165,7 @@ pub fn build(b: *std.Build) void {
         @import("zig/build/glm_tfq3_host.zig").compileSteps(b, cross_mods.metal, cross_mods.engine);
         @import("zig/build/myelin_compile.zig").compileSteps(b, cross_mods.metal, cross_mods.engine);
         @import("zig/build/metal_prompt_sources.zig").steps(b, cross_mods.metal, cross_mods.engine, test_step);
+        b.step("test-step5-host", "Step-5 portable geometry and shared verify recordings").dependOn(@import("zig/build/step5_host.zig").recordingTests(b));
     } else {
         const runtime_mods = metalEngineModules(b, b.graph.host, .Debug, draft_ids);
         const empty = b.addWriteFiles().add("runtime-coverage-no-shaders.metallib", "");
@@ -172,6 +174,7 @@ pub fn build(b: *std.Build) void {
         @import("zig/build/glm_tfq3_host.zig").compileSteps(b, runtime_mods.metal, runtime_mods.engine);
         @import("zig/build/myelin_compile.zig").compileSteps(b, runtime_mods.metal, runtime_mods.engine);
         @import("zig/build/metal_prompt_sources.zig").hostSteps(b, runtime_mods.metal, runtime_mods.engine, test_step);
+        b.step("test-step5-host", "Step-5 portable geometry and shared verify recordings").dependOn(@import("zig/build/step5_host.zig").recordingTests(b));
     }
     @import("zig/build/h3_host.zig").tests(b, target, test_step);
     @import("zig/build/mistral_contrastive_host.zig").tests(b, test_step);
@@ -397,6 +400,7 @@ pub fn build(b: *std.Build) void {
     // the chat template's nesting, step, stack and memory limits (zig/src/core/template/limits_test.zig), on every host
     const template_limits = b.createModule(.{ .root_source_file = b.path("zig/src/core/template/template.zig"), .target = b.graph.host, .optimize = .Debug, .link_libc = true });
     b.step("test-template-limits-host", "Chat template nesting, render steps, stack and memory limits without a GPU").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = template_limits, .filters = &.{"security:"} })).step);
+    @import("zig/build/cuda_round_attribution_host.zig").wire(b, test_step);
     @import("zig/build/template_prefix.zig").add(b, test_step);
     @import("zig/build/cpu.zig").steps(b, target, optimize, build_options, cuda_options.strip, test_step);
     sys_build.wire(b);

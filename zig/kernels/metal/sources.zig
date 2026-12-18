@@ -54,8 +54,9 @@ const core_activations = @embedFile("core/activations.metal");
 const vision_helpers = core_activations ++ @embedFile("prefill/vision_glue.metal");
 /// gemm_nax and the image towers' shared glue.
 const vision_glue = gemm_nax ++ vision_helpers;
+const vision_head_glue = vision_glue ++ @embedFile("prefill/vision_heads.h");
 /// Gemma 4's image tower: gemm_nax and its glue (families/gemma4/vision.zig).
-pub const gemma4_vision = vision_glue ++ @embedFile("gemma4/vision.metal");
+pub const gemma4_vision = vision_head_glue ++ @embedFile("gemma4/vision.metal");
 
 /// LFM2-MoE: embedding, norms, the short conv, attention, the route and the experts' glue.
 pub const lfm2 = @embedFile("lfm2/lfm2.metal") ++ @embedFile("lfm2/lfm2_segments.metal");
@@ -86,6 +87,13 @@ pub const core_exl3_projection = @embedFile("core/exl3_projection.metal");
 pub const core_exl3_nax = @embedFile("core/exl3_nax.metal");
 /// The EXL3 projection with its 2-16 row bodies and the gate/up pair's SwiGLU (`core/exl3_rows.metal`).
 pub const core_exl3_rows = core_exl3_projection ++ @embedFile("core/exl3_rows.metal");
+/// Pure Metal 3.2 EXL3 fast dense, indirect-bucketed MoE (16-col W=8 and 128-col), SGMM, and fused MoE epilogues.
+pub const core_exl3_fast = @embedFile("core/exl3_fast_common.metal") ++
+    "\n" ++ @embedFile("core/exl3_fast_dense.metal") ++
+    "\n" ++ @embedFile("core/exl3_fast_moe.metal") ++
+    "\n" ++ @embedFile("core/exl3_fast_moe128.metal") ++
+    "\n" ++ @embedFile("core/exl3_fast_sgmm.metal") ++
+    "\n" ++ @embedFile("core/exl3_fast_epilogue.metal");
 /// Native EXL3 quantizer Metal kernels (FWHT, factored 65,536-state Viterbi, LDLQ update).
 pub const exl3_quant = @import("exl3_quant/sources.zig");
 pub const core_exlr8_projection = @embedFile("core/exlr8_codebooks.h") ++ @embedFile("core/exlr8_projection.metal");
@@ -327,7 +335,7 @@ pub const step5_sparse = @embedFile("step5/sparse.metal");
 /// Step-5's prompt attention on the tensor units (a KV group's 16 heads one operand; nax.h inlined at load).
 pub const step5_attend_nax = @embedFile("step5/attend_nax.metal");
 /// Step-5's image tower (perception encoder, downsampler convs, projector) on gemm_nax's tensor-unit GEMMs.
-pub const step5_vision = vision_glue ++ @embedFile("step5/vision.metal");
+pub const step5_vision = vision_head_glue ++ @embedFile("step5/vision.metal");
 /// Spark2.5's glue at its PyTorch rounding points: embed, fp32 residual adds and norms, rope, head gate, exact GELU.
 pub const spark25_glue = core_affine_embed ++ @embedFile("core/bf16_matvec.metal") ++ @embedFile("core/bf16_argmax.metal") ++ @embedFile("spark25/glue.metal");
 /// Spark2.5's and Llama's prompt attention on the tensor units (gemma4's prompt kernel; nax.h inlined at load).

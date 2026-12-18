@@ -150,3 +150,44 @@ test "Metal launch map: every DSpark tensor-unit launch is M5-only and resolves"
     }
     try std.testing.expectEqual(@as(usize, 2), count);
 }
+
+test "Metal launch map: Qwen4 Metal 4 NAX launches are M5-only and non-NAX launches support M1-M5" {
+    var nax_count: usize = 0;
+    var base_count: usize = 0;
+    var q8_count: usize = 0;
+    var df_nax_count: usize = 0;
+    var df_base_count: usize = 0;
+    for (registry.all_metal) |d| {
+        if (std.mem.startsWith(u8, d.name, "qwen4-native nax ")) {
+            try launches.requireMapped(d);
+            try std.testing.expect(!launches.supported(.{ .units = false }, d));
+            try std.testing.expect(launches.supported(.{ .units = true }, d));
+            nax_count += 1;
+        } else if (std.mem.startsWith(u8, d.name, "qwen4-native dflash2 nax ")) {
+            try launches.requireMapped(d);
+            try std.testing.expect(!launches.supported(.{ .units = false }, d));
+            try std.testing.expect(launches.supported(.{ .units = true }, d));
+            df_nax_count += 1;
+        } else if (std.mem.startsWith(u8, d.name, "qwen4-native dflash2 q8 ") or std.mem.startsWith(u8, d.name, "qwen4-native dflash2 q6 ")) {
+            try launches.requireMapped(d);
+            try std.testing.expect(launches.supported(.{ .units = false }, d));
+            try std.testing.expect(launches.supported(.{ .units = true }, d));
+            df_base_count += 1;
+        } else if (std.mem.startsWith(u8, d.name, "qwen4-native q8 ")) {
+            try launches.requireMapped(d);
+            try std.testing.expect(launches.supported(.{ .units = false }, d));
+            try std.testing.expect(launches.supported(.{ .units = true }, d));
+            q8_count += 1;
+        } else if (std.mem.startsWith(u8, d.name, "qwen4-native bf16 ") or std.mem.startsWith(u8, d.name, "qwen4-native gdn-fast ") or std.mem.startsWith(u8, d.name, "qwen4-native exl3") or std.mem.startsWith(u8, d.name, "qwen4-native draw ")) {
+            try launches.requireMapped(d);
+            try std.testing.expect(launches.supported(.{ .units = false }, d));
+            try std.testing.expect(launches.supported(.{ .units = true }, d));
+            base_count += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 47), nax_count);
+    try std.testing.expectEqual(@as(usize, 41), q8_count);
+    try std.testing.expectEqual(@as(usize, 44), base_count);
+    try std.testing.expectEqual(@as(usize, 1), df_nax_count);
+    try std.testing.expectEqual(@as(usize, 11), df_base_count);
+}

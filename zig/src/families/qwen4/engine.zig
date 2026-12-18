@@ -7,6 +7,7 @@ const loop_cfg = @import("loop4hc_config.zig");
 const loop_w = @import("loop4hc_weights.zig");
 const metal_loop = @import("metal_loop4hc.zig");
 const state_layout_mod = @import("state_layout.zig");
+const circuit_prefix = @import("circuit_prefix.zig");
 pub fn Engine(comptime G: type) type {
     const B = G.Storage;
     const Placed = @import("device_weights.zig").Placed(B);
@@ -51,6 +52,8 @@ pub fn Engine(comptime G: type) type {
         tap_count: usize = 0,
         absorb_rows: usize = 0, // a drafter's longest pass over kept rows (0: a window); the ring holds it and a window
         expert_identity: ?[32]u8 = null,
+        circuit_layers: ?[]const u8 = null,
+        circuit_digest: ?[32]u8 = null,
         failed: std.atomic.Value(bool) = .init(false),
         pub fn open(a: std.mem.Allocator, io: std.Io, dir: []const u8, b: *B, o: admission.Options, p: *cfg.Problem, loader: anytype) !*Self {
             // A supplied backend may not transfer pending work into a new engine's cold teardown path.
@@ -141,11 +144,15 @@ pub fn Engine(comptime G: type) type {
             defer if (units) |*s| s.deinit();
             if (units) |s| e.expert_identity = s.identity;
             if (o.variant != null and !exlr8) return p.reject("--variant requires a Qwen4 EXLR8 release folder");
-            const use_bf16_moe = !use_exl3 and packed_expert_bytes == null and units == null and (if (@hasDecl(G, "usesBf16Moe")) G.usesBf16Moe(&e.reader, &e.c) else false);
+            const use_safetensors_moe = !use_exl3 and packed_expert_bytes == null and units == null and (if (@hasDecl(G, "usesSafetensorsMoe")) G.usesSafetensorsMoe(&e.reader, &e.c) else false);
+            const use_bf16_moe = !use_exl3 and packed_expert_bytes == null and units == null and !use_safetensors_moe and (if (@hasDecl(G, "usesBf16Moe")) G.usesBf16Moe(&e.reader, &e.c) else false);
             const expert_bytes = if (use_exl3) blk: {
                 if (!@hasDecl(G, "exl3Bytes")) return error.Qwen4RoutedLayer;
                 break :blk try G.exl3Bytes(&e.reader, &e.c, try admission.maxBatchRows(o));
-            } else packed_expert_bytes orelse if (units) |s| s.bytes else if (use_bf16_moe) blk: {
+            } else packed_expert_bytes orelse if (units) |s| s.bytes else if (use_safetensors_moe) blk: {
+                if (!@hasDecl(G, "safetensorsMoeBytes")) return error.Qwen4RoutedLayer;
+                break :blk try G.safetensorsMoeBytes(&e.reader, &e.c, try admission.maxBatchRows(o), p);
+            } else if (use_bf16_moe) blk: {
                 if (!@hasDecl(G, "bf16MoeBytes")) return error.Qwen4RoutedLayer;
                 break :blk try G.bf16MoeBytes(&e.reader, &e.c, p);
             } else try @import("moe_quant.zig").bytes(a, io, dir, &e.c, p);
@@ -184,7 +191,9 @@ pub fn Engine(comptime G: type) type {
             e.stage = .weights;
             e.model = try Model.init(a, &e.weights, p);
             e.stage = .model;
-            if (G.kind == .cuda and !use_exl3) @import("load_cache.zig").release(&e.reader.checkpoint, &e.model);
+            if (G.kind == .cuda and !use_exl3 and !use_safetensors_moe) @import("load_cache.zig").release(&e.reader.checkpoint, &e.model);
+            // Lazy maps: the placed model holds copies alone, so nothing mapped so far is still read.
+            if (e.reader.lazy) e.reader.checkpoint.unmapLazy(0);
             e.gpu = try loader.load(a, b, &e.c, p);
             e.stage = .gpu;
             if (use_exl3) {
@@ -198,6 +207,10 @@ pub fn Engine(comptime G: type) type {
                 } else if (units) |*s| {
                     if (!@hasDecl(G, "loadExlr8")) return error.Qwen4RoutedLayer;
                     try e.gpu.loadExlr8(a, s);
+                } else if (use_safetensors_moe) {
+                    if (!@hasDecl(G, "loadSafetensorsMoe")) return error.Qwen4RoutedLayer;
+                    try e.gpu.loadSafetensorsMoe(a, &e.reader, e.plan.rows, p);
+                    if (G.kind == .cuda) @import("load_cache.zig").release(&e.reader.checkpoint, &e.model);
                 } else if (use_bf16_moe) {
                     if (!@hasDecl(G, "loadBf16Moe")) return error.Qwen4RoutedLayer;
                     try e.gpu.loadBf16Moe(a, &e.reader, p);
@@ -319,14 +332,31 @@ pub fn Engine(comptime G: type) type {
         }
         pub fn forwardRowsMode(e: *Self, items: []const Segment, selection: @import("arena.zig").HeadRows, apply_bridges: bool, after: anytype, p: *cfg.Problem) !void {
             if (!e.healthy()) return error.Qwen4EngineFailed;
-            var batch: Batch = .{ .items = items };
+            if (e.circuit_layers) |blob| {
+                var n: usize = 0;
+                for (items) |item| n += item.tokens.len;
+                const ids = try e.a.alloc(u32, n);
+                defer e.a.free(ids);
+                var at: usize = 0;
+                for (items) |item| {
+                    @memcpy(ids[at..][0..item.tokens.len], item.tokens);
+                    at += item.tokens.len;
+                }
+                if (try circuit_prefix.pull(e.a, ids, blob)) |dig| {
+                    e.circuit_digest = dig;
+                    if (circuit_prefix.onlyPorts(ids)) return;
+                }
+            }
+            const can_last_only = if (comptime @hasDecl(G, "supportsLastStateOnly")) e.gpu.supportsLastStateOnly() else false;
+            const last_only = (selection == .none or selection == .last) and e.trace == null and items.len == 1 and G.kind == .metal and e.loop4hc == null and can_last_only;
+            var batch: Batch = .{ .items = items, .last_only = last_only };
             const count = try batch.count();
             if (count > e.plan.rows) return error.Qwen4BatchRows;
             const head_rows = try selection.range(count);
             if (e.trace != null and (head_rows.start != 0 or head_rows.count != count)) return error.Qwen4HeadTraceRequiresAll;
             for (items) |item| {
                 _ = try e.own(item.state);
-                try item.state.canBegin(item.tokens.len);
+                try item.state.canBeginMode(item.tokens.len, last_only);
                 for (item.tokens) |token| if (token >= e.c.vocab) return error.TokenOutOfRange;
             }
             const tokens = try e.a.alloc(u32, count);
@@ -373,6 +403,10 @@ pub fn Engine(comptime G: type) type {
                 patch_off += item.tokens.len;
             }
             var ops: Ops = .{ .gpu = &e.gpu, .model = &e.model, .scratch = &e.scratch, .host = e.a, .problem = p, .share_min_rows = e.o.streams, .trace = e.trace, .profile = profile, .head_rows = selection, .embed_patches = patches[0..patch_count] };
+            if (comptime @hasField(G, "last_state_only")) e.gpu.last_state_only = last_only;
+            defer if (comptime @hasField(G, "last_state_only")) {
+                e.gpu.last_state_only = false;
+            };
             var keeper: Keeper = .{ .e = e, .items = items };
             if (e.features and e.tap_count > 0) ops.taps = .{ .ptr = &keeper, .layers = e.tapLayers(), .keep = Keeper.keep };
             const logits = if (e.loop4hc) |*rt| blk: {
@@ -411,7 +445,7 @@ pub fn Engine(comptime G: type) type {
         }
         /// Kept positions a stream: the final streams (the residual before the readout) or each tapped layer's output.
         pub fn featureRows(e: *const Self) usize {
-            return ringRows(e.o.window, e.absorb_rows);
+            return ringRows(@max(e.o.window, admission.prefillWindow(e.o)), e.absorb_rows);
         }
         /// A slot's ring rows at `window` with a drafter's longest pass `absorb_rows` (0: a window).
         pub fn ringRows(window: usize, absorb_rows: usize) usize {

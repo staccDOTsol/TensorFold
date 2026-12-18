@@ -70,14 +70,17 @@ pub fn image(name: []const u8) error{UnknownContractImage}![]const u8 {
     if (std.mem.eql(u8, name, "tfq3_moe")) return kk.tfq3_moe;
     if (std.mem.eql(u8, name, "tfq4")) return kk.tfq4;
     if (std.mem.eql(u8, name, "tfq5")) return kk.tfq5;
+    if (std.mem.eql(u8, name, "ergo")) return kk.ergo;
     inline for (.{ "hy4_route", "hy4_rows", "hy4_dfly2_glue" }) |n| if (std.mem.eql(u8, name, n)) return @field(kk, n);
     if (std.mem.eql(u8, name, "fn_int4")) return kk.fn_int4;
+    inline for (.{ "fitq_load", "fitq_rot", "fitq_dec", "fitq_pre", "fitq_fuse", "fitq_moe", "fitq_mix" }) |n| if (std.mem.eql(u8, name, n)) return @field(kk, n);
     if (std.mem.eql(u8, name, "hy4_engram_fp8")) return kk.hy4_engram_fp8;
     inline for (.{ "hy4_mla_paged", "hy4_mla_attn_paged", "hy4_mla_c2" }) |n| if (std.mem.eql(u8, name, n)) return @field(kk, n);
     if (std.mem.eql(u8, name, "hy4_index_paged")) return kk.hy4_index_paged;
     if (std.mem.eql(u8, name, "ricursive_dflash2_attn")) return kk.ricursive_dflash2_attn;
     if (std.mem.eql(u8, name, "ricursive_dflash2")) return kk.ricursive_dflash2;
     if (std.mem.eql(u8, name, "flashnext_loop")) return kk.flashnext_loop;
+    if (std.mem.eql(u8, name, "flashnext_dflash2")) return kk.flashnext_dflash2;
     inline for (.{"uocr"}) |n| if (std.mem.eql(u8, name, n)) return @field(kk, n);
     if (std.mem.eql(u8, name, "contract_controls")) return if (options.controls) &controls.bytes else &.{};
     if (std.mem.eql(u8, name, "contract_volta_controls")) return if (@hasDecl(options, "volta_controls") and options.volta_controls) &volta_controls.bytes else &.{};
@@ -114,12 +117,13 @@ pub fn live(gpu: check.Gpu, only: []const []const u8, sh: shard.Shard, coverage:
         std.debug.print("{s} limits live sm_{d} {s}: the driver says {d}, the table {d}\n", .{ if (got == d[2]) "PASS" else "FAIL", sm, d[0], got, d[2] });
     };
     var said: ?limits.Nvcc = null;
+    const base_len = if (sm == 70) contract.volta_cuda_records.sm70.len else registry.all_cuda.len;
     const list: []const registry.CudaRecord = if (sm == 70)
         &(contract.volta_cuda_records.sm70 ++ registry.cuda_controls)
     else
         &(registry.all_cuda ++ registry.cuda_controls);
-    for (list) |r| {
-        const control = std.mem.startsWith(u8, r.launch.name, "control");
+    for (list, 0..) |r, idx| {
+        const control = idx >= base_len;
         if (!full and !after.wanted(r.launch.name, only)) continue;
         coverage.of += 1;
         if (!sh.owns(coverage.of - 1)) continue;
@@ -240,8 +244,8 @@ pub fn fatbins(gpu: check.Gpu, dir: []const u8) !void {
         for (limits.sms) |t| release = release or img.sm == t.sm;
     }
     if (!release and !thor and !volta) return error.NoKnownSmInFatbins;
-    if (release or thor) for (registry.all_cuda ++ registry.cuda_controls) |r| {
-        const control = std.mem.startsWith(u8, r.launch.name, "control");
+    if (release or thor) for (registry.all_cuda ++ registry.cuda_controls, 0..) |r, idx| {
+        const control = idx >= registry.all_cuda.len;
         const any_target = for (limits.sms, 0..) |target, index| {
             if (registry.targetDecision(r, target, r.usage[index]) == .applicable) break true;
         } else false;
@@ -252,7 +256,10 @@ pub fn fatbins(gpu: check.Gpu, dir: []const u8) !void {
         }
         const path = try std.fmt.allocPrint(a, "{s}/{s}.fatbin", .{ dir, r.launch.image });
         defer a.free(path);
-        const bytes = try std.Io.Dir.cwd().readFileAlloc(gpu.io, path, a, .limited(1 << 28));
+        const bytes = std.Io.Dir.cwd().readFileAlloc(gpu.io, path, a, .limited(1 << 28)) catch |err| {
+            std.debug.print("FAIL limits {s}: missing fatbin {s} (build fatbins and kernel-contract-fatbins)\n", .{ r.launch.name, path });
+            return err;
+        };
         defer a.free(bytes);
         const imgs = try contract.cubin.images(a, bytes);
         defer contract.cubin.freeImages(a, imgs);

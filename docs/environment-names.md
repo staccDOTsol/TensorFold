@@ -135,6 +135,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `FZ_VERIFY_OVERLAP` | release, tool, test | other |
 | `GEMMA_DRAFT_BF16` | release, tool, test | other |
 | `GEMMA_DRAFT_TRACE` | release, tool, test | logs-content |
+| `GLM_BOUNDARY_TRACE` | release, tool, test | logs |
 | `GLM_CHUNK` | release, tool, test | other |
 | `GLM_COPY` | release, tool, test | other |
 | `GLM_CUTS` | release, tool, test | other |
@@ -299,6 +300,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_CANONICAL_ROPE` | release, tool, test | other |
 | `TF_CHECKPOINT_REVISION` | release, tool, test | other |
 | `TF_COMM_BACKEND` | release, tool, test | other |
+| `TF_CONTEXT_LENGTH_HTTP` | release, tool, test | other |
 | `TF_COOP_SPLIT` | release, tool, test | other |
 | `TF_COST_KEY_TRACE` | release, tool, test | logs |
 | `TF_CUDA_CARVEOUT` | release, tool, test | other |
@@ -312,6 +314,11 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_CUDA_POOL_AFTER_WARMUP` | release, tool, test | other |
 | `TF_CUDA_PREFILL_TRACE` | release, tool, test | logs |
 | `TF_CUDA_QWEN_PROMPT_STAGES2` | release, tool, test | other |
+| `TF_CUDA_ROUND_CONDITIONS` | release, tool, test | logs-content |
+| `TF_CUDA_ROUND_HEALTH_NONCE` | release, tool, test | other |
+| `TF_CUDA_ROUND_POLICY_RECORD` | release, tool, test | logs |
+| `TF_CUDA_ROUND_POLICY_REPLAY` | release, tool, test | loads |
+| `TF_CUDA_ROUND_TRACE` | release, tool, test | logs-content |
 | `TF_CUDA_SCHED` | release, tool, test | other |
 | `TF_CUDA_SEGMENTS` | release, tool, test | other |
 | `TF_CUDA_TEST_ATTN_MT2` | release, tool, test | other |
@@ -332,6 +339,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_DRAMA_REFERENCE_CACHE` | release, tool, test | other |
 | `TF_DRM_CARD` | release, tool, test | loads |
 | `TF_DSPINE_WINDOW` | release, tool, test | other |
+| `TF_DSV41_3NODE_TIMING` | tool, test | logs |
 | `TF_DSV41_ACCEPT_LOG` | tool, test | writes |
 | `TF_DSV41_ADMIT_CACHE_KEEP_GB` | tool, test | other |
 | `TF_DSV41_ADMIT_FREE_FLOOR_GIB` | tool, test | other |
@@ -366,6 +374,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_DSV41_CONTEXT` | tool, test | other |
 | `TF_DSV41_COPY_DRAFTER` | tool, test | other |
 | `TF_DSV41_COPY_LOGISTIC` | tool, test | other |
+| `TF_DSV41_CSA2_SGMM` | release, tool, test | other |
 | `TF_DSV41_DECODE_TP_LANES` | tool | other |
 | `TF_DSV41_DECODE_TP_PREFILL` | tool | other |
 | `TF_DSV41_DECODE_TP_PROF_ROWS` | tool, test | other |
@@ -384,6 +393,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_DSV41_DRAFT_OVERLAP` | tool, test | other |
 | `TF_DSV41_DRAFT_PLAIN_STREAMS` | tool, test | other |
 | `TF_DSV41_DRAFT_SKIP` | tool, test | other |
+| `TF_DSV41_DRAFT_TEMP_SCALE` | tool, test | other |
 | `TF_DSV41_DRAFT_TIMED` | tool, test | other |
 | `TF_DSV41_DSPARK_BLOCK` | tool, test | other |
 | `TF_DSV41_ENGRAM_AIO` | tool, test | other |
@@ -412,6 +422,9 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_DSV41_FLOOR_PRICE` | tool, test | other |
 | `TF_DSV41_FLOOR_REFUSE_S` | tool, test | other |
 | `TF_DSV41_FORMS_INPLACE` | tool, test | other |
+| `TF_DSV41_FRONT_ONCE` | tool, test | other |
+| `TF_DSV41_FRONT_STAGE` | tool, test | other |
+| `TF_DSV41_FRONT_TIMING` | tool, test | logs |
 | `TF_DSV41_GEN_STREAMS` | tool, test | other |
 | `TF_DSV41_GM_GU2` | tool, test | other |
 | `TF_DSV41_GM_V2` | tool, test | other |
@@ -466,7 +479,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_DSV41_LOOKUP_MIN` | tool, test | other |
 | `TF_DSV41_LOOKUP_PLAN` | tool, test | other |
 | `TF_DSV41_MARKOV_GPU` | tool, test | other |
-| `TF_DSV41_MARKOV_TOPK` | test | other |
+| `TF_DSV41_MARKOV_TOPK` | tool, test | other |
 | `TF_DSV41_MAX_ROWS` | tool, test | other |
 | `TF_DSV41_MHC_DEFER` | tool, test | other |
 | `TF_DSV41_MHC_DEFER_AT` | tool, test | other |
@@ -514,6 +527,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_DSV41_PROMPT_TAIL` | tool, test | other |
 | `TF_DSV41_PRUNE_KIT` | tool, test | other |
 | `TF_DSV41_R1` | tool, test | other |
+| `TF_DSV41_RELEASE_PREVIEW` | tool, test | other |
 | `TF_DSV41_REPLAY_RUNS` | tool, test | other |
 | `TF_DSV41_RG_PRUNE` | tool, test | other |
 | `TF_DSV41_RMS_FOLD` | tool, test | other |
@@ -551,6 +565,8 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_DSV41_SMALL` | tool, test | other |
 | `TF_DSV41_SPEC_DRAFT` | tool, test | other |
 | `TF_DSV41_SPEC_NUCLEUS` | tool, test | other |
+| `TF_DSV41_STAGE_LINK` | tool, test | loads |
+| `TF_DSV41_STAGE_PEER` | tool, test | other |
 | `TF_DSV41_STALL_EXIT_S` | tool, test | other |
 | `TF_DSV41_STREAM_LAZY` | tool, test | other |
 | `TF_DSV41_STREAM_RB` | tool, test | other |
@@ -565,6 +581,8 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_DSV41_WIN_PROF` | tool, test | logs |
 | `TF_DSV41_X3LD_EPI` | tool, test | other |
 | `TF_EXL3_DISP` | release, tool, test | logs |
+| `TF_EXL3_FAST` | tool, test | other |
+| `TF_EXL3_FAST_MOE128` | tool, test | other |
 | `TF_EXL3_PDL` | release, tool, test | other |
 | `TF_EXPERIMENTAL` | tool, test | other |
 | `TF_EXPLAIN` | release, tool, test | logs |
@@ -605,6 +623,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_FLASHNEXT_LOGITS` | release, tool, test | writes-content |
 | `TF_FLASHNEXT_LOOP_GRAPHS` | release, tool, test | other |
 | `TF_FLASHNEXT_LOOP_LATE` | release, tool, test | other |
+| `TF_FLASHNEXT_MTP_WEIGHTS` | release, tool, test | other |
 | `TF_FLASHNEXT_OWNED` | release, tool, test | other |
 | `TF_FLASHNEXT_PDL` | release, tool, test | other |
 | `TF_FLASHNEXT_PENALTIES` | release, tool, test | other |
@@ -629,6 +648,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_FLASHNEXT_TABLE_WARM` | release, tool, test | other |
 | `TF_FLASHNEXT_TEMPERATURE` | release, tool, test | other |
 | `TF_FLASHNEXT_TFQ3_MMA` | release, tool, test | other |
+| `TF_FLASHNEXT_TFQ5_MMA` | release, tool, test | other |
 | `TF_FLASHNEXT_TOP_K` | release, tool, test | other |
 | `TF_FLASHNEXT_TOP_P` | release, tool, test | other |
 | `TF_FLASHNEXT_TP` | release, tool, test | loads |
@@ -650,8 +670,11 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_GLM_CLEAR_THINKING` | release, tool, test | other |
 | `TF_GLM_CONTEXT_CEILING` | release, tool, test | other |
 | `TF_GLM_COPIES` | release, tool, test | other |
+| `TF_GLM_COPY_SHARE` | release, tool, test | other |
 | `TF_GLM_DENSE_BITS` | release, tool, test | other |
+| `TF_GLM_DSA_COLUMNS` | release, tool, test | other |
 | `TF_GLM_DFLASH2_LOG` | release, tool, test | logs-content |
+| `TF_GLM_DFLASH2_ONE_SYNC` | release, tool, test | other |
 | `TF_GLM_DFLASH2_PROF` | release, tool, test | logs |
 | `TF_GLM_DFLASH_MAX_CTX` | release, tool, test | other |
 | `TF_GLM_DRAFT_BETA` | release, tool, test | other |
@@ -668,6 +691,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_GLM_HEAD_BITS` | release, tool, test | other |
 | `TF_GLM_HOST_CACHE` | release, tool, test | other |
 | `TF_GLM_INDEX_CUDA` | release, tool, test | other |
+| `TF_GLM_INDEX_NAN` | release, tool, test | other |
 | `TF_GLM_INDEX_SHARE` | release, tool, test | other |
 | `TF_GLM_INDEX_SPLIT` | release, tool, test | other |
 | `TF_GLM_KDA_DECODE_WIDE` | release, tool, test | other |
@@ -685,14 +709,18 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_GLM_L2PF_MB` | release, tool, test | other |
 | `TF_GLM_L2PF_PACE_GBPS` | release, tool, test | other |
 | `TF_GLM_LAYERS` | release, tool, test | other |
+| `TF_GLM_MTP_CHAIN` | release, tool, test | other |
 | `TF_GLM_LINK_WAIT` | release, tool, test | other |
 | `TF_GLM_LOAD_PACK` | release, tool, test | other |
 | `TF_GLM_LOAD_PREFETCH` | release, tool, test | other |
+| `TF_GLM_METAL_EARLY_DRAFT` | release, tool, test | other |
 | `TF_GLM_MM` | release, tool, test | other |
 | `TF_GLM_MOE_DIRECT` | release, tool, test | other |
 | `TF_GLM_OVERLAP_PIECES` | release, tool, test | other |
 | `TF_GLM_PAIR_EXPERTS` | release, tool, test | other |
 | `TF_GLM_PDL` | release, tool, test | other |
+| `TF_GLM_PREFILL_OVERLAP` | release, tool, test | other |
+| `TF_GLM_PREFILL_TRACE` | release, tool, test | writes |
 | `TF_GLM_PREFILL_REDUCE` | release, tool, test | other |
 | `TF_GLM_PRICED_WINDOWS` | release, tool, test | other |
 | `TF_GLM_PROF` | release, tool, test | logs |
@@ -786,6 +814,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_LILICORR_FIXTURE` | release, tool, test | loads |
 | `TF_LOAD_DIRECT` | release, tool, test | other |
 | `TF_LOAD_PREFETCH` | release, tool, test | other |
+| `TF_LOOP_ADAPTER` | release, tool, test | loads |
 | `TF_LORA_CACHE_MIB` | release, tool, test | other |
 | `TF_LORA_DIR` | release, tool, test | loads |
 | `TF_LORA_ZERO_SKIP` | release, tool, test | other |
@@ -824,6 +853,8 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_Q27_DFLASH_ABSORB_BATCH` | release, tool, test | other |
 | `TF_Q27_DFLASH_ADAPTIVE_BLOCK` | release, tool, test | other |
 | `TF_Q27_DRAFT_SLOTS` | release, tool, test | other |
+| `TF_Q27_DRAFT_TWINS` | release, tool, test | other |
+| `TF_Q27_INLINE_SUMS` | release, tool, test | other |
 | `TF_Q27_STACK_ROWS` | release, tool, test | other |
 | `TF_Q27_FIVE_BYTES` | release, tool, test | other |
 | `TF_Q27_FLAT_GLUE` | release, tool, test | other |
@@ -846,6 +877,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_Q35_DFLASH_TRACE` | release, tool, test | writes-content |
 | `TF_Q35_GROUP_PROJ` | release, tool, test | other |
 | `TF_Q35_SKIP_XS` | release, tool, test | other |
+| `TF_QMMF_EXACT_TILE` | release, tool, test | other |
 | `TF_QMMF_HALF_BELOW` | release, tool, test | other |
 | `TF_QMMF_HALF_BN` | release, tool, test | other |
 | `TF_QMMF_PROMPT16_SMALLM` | release, tool, test | other |
@@ -883,6 +915,8 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_X_DRAFT_ATTN_KV` | release, tool, test | other |
 | `TF_QWEN4_FAST_PROJ` | release, tool, test | other |
 | `TF_QWEN4_FUSED_ARGMAX` | release, tool, test | other |
+| `TF_QWEN4_Q8_BACKBONE` | release, tool, test | other |
+| `TF_QWEN4_LAZY_MAPS` | release, tool, test | other |
 | `TF_X_DRAFT_GATHER` | release, tool, test | other |
 | `TF_QWEN_BYTEHINGE_EMBED` | release, tool, test | other |
 | `TF_QWEN_DECODE_W2` | release, tool, test | other |
@@ -901,6 +935,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_QWEN_LAZY_SAVE_VERIFY` | release, tool, test | other |
 | `TF_QWEN_MERGE_WIDE` | release, tool, test | other |
 | `TF_QWEN_MLP_SEG` | release, tool, test | other |
+| `TF_QWEN_NVFP4_SK1` | release, tool, test | other |
 | `TF_QWEN_PDL` | release, tool, test | other |
 | `TF_QWEN_POOL_LOG` | release, tool, test | logs |
 | `TF_QWEN_PROMPT_COOP` | release, tool, test | other |
@@ -952,6 +987,7 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `TF_STAGE_TIMEOUT_S` | release, tool, test | other |
 | `TF_STAGE_WORLD` | release, tool, test | other |
 | `TF_STARTUP_RECEIPT` | release, tool | logs |
+| `TF_STEP5_VERIFY_SHARED` | release, tool, test | other |
 | `TF_SURGERY_DUMP` | release, tool, test | logs-content |
 | `TF_TAP_DEBUG` | release, tool, test | logs-content |
 | `TF_TAP_DIAG` | release, tool, test | logs |
@@ -1022,6 +1058,9 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `XPU_CTRL_FAST` | tool, test | other |
 | `XPU_CTX` | tool | other |
 | `XPU_DEVICE_ID` | tool, test | other |
+| `XPU_DF2_ASYNC` | tool, test | other |
+| `XPU_DF2_SHORTLIST` | tool, test | other |
+| `XPU_DF2_TP_TOPK` | tool, test | other |
 | `XPU_DFLASH2_TAP_MODE` | tool, test | other |
 | `XPU_DRAFTER` | tool | loads |
 | `XPU_DUMP` | tool, test | writes-content |
@@ -1055,6 +1094,8 @@ equal the default path's, so replies and tokens can change. [Environment validat
 | `XPU_ROWS_PROBE` | tool | other |
 | `XPU_TIMING` | tool | logs |
 | `XPU_TP` | tool, test | other |
+| `XPU_TP_HC_FUSE` | tool, test | other |
+| `XPU_TP_SPIN` | tool, test | other |
 | `XPU_TREE` | tool, test | other |
 | `XPU_VERIFY_TEST` | tool | other |
 | `all_proxy` | release, tool, test | other |
