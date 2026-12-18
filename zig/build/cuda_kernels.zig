@@ -7,6 +7,8 @@ pub const Kernel = struct {
     flags: []const []const u8,
     src: ?[]const u8 = null,
     arch_specific: bool = false,
+    /// Lowest SM number that automatically takes sm_<n>a when arch_specific is true.
+    arch_specific_min_sm: u32 = 120,
     min_sm: u32 = 0,
     max_sm: u32 = 0,
     /// has a TF_NATIVE_FP_DECODE path (common/fp_pairs.cuh), built by -Dnative-fp-decode
@@ -31,10 +33,10 @@ pub const Target = struct {
 /// One SASS profile: an SM number, plain or arch-specific (`sm_<n>a`).
 pub const Profile = struct { number: u32, arch_specific: bool };
 
-/// Profile `k`'s image holds for `sm` (`sm_<n>a` for arch-specific kernels from 120), or null outside [min_sm, max_sm].
+/// Profile `k`'s image holds for `sm` (`sm_<n>a` from `arch_specific_min_sm`), or null outside [min_sm, max_sm].
 pub fn profile(k: Kernel, sm: Target) ?Profile {
     if (sm.number < k.min_sm or (k.max_sm != 0 and sm.number > k.max_sm)) return null;
-    const added = k.arch_specific and sm.number >= 120 and sm.suffix.len == 0;
+    const added = k.arch_specific and sm.number >= k.arch_specific_min_sm and sm.suffix.len == 0;
     return .{ .number = sm.number, .arch_specific = added or std.mem.eql(u8, sm.suffix, "a") };
 }
 
@@ -100,6 +102,7 @@ pub const kernels = [_]Kernel{
     .{ .name = "flashnext_fact", .flags = &.{"-O3"}, .min_sm = 80 }, // ours: prompt rows on qmm.cu's factored arithmetic
     .{ .name = "flashnext_hcf", .flags = glue, .min_sm = 80 }, // ours: the hyper-connection read-out's prompt tiles, fn_hc's bits
     .{ .name = "flashnext_hcn", .flags = glue, .min_sm = 80 }, // ours: the BF16 read-out's prompt tiles, the normalize folded in
+    .{ .name = "flashnext_hcn_qwen4", .flags = &.{ "-O3", "--fmad=false", "--ftz=false", "--prec-div=true", "--prec-sqrt=true", "-DFLASHNEXT_LOWG=4" }, .src = "flashnext_hcn", .min_sm = 80 }, // the same tiles at the Qwen4-35B-A3B shape's 256-wide low rank
     .{ .name = "flashnext_loop", .flags = glue, .min_sm = 80 }, // ours: the looped overlay's entry, mixers and low-rank adds
     .{ .name = "flashnext_fexp", .flags = &.{"-O3"}, .min_sm = 80 }, // ours: prompt pairs' experts on expert_rows' factored arithmetic
     .{ .name = "w4a8_prefill", .flags = &.{"-O3"}, .min_sm = 80 }, // ours: prompt matmuls, int8 activations on MLX affine 4-bit weights
@@ -222,6 +225,7 @@ pub const kernels = [_]Kernel{
     // ours: Inkling 2's DSpark drafter glue
     .{ .name = "inkling2_dspark", .src = "inkling2/dspark", .flags = glue },
     .{ .name = "inkling2_dflash2", .src = "inkling2/dflash2", .flags = glue }, // Mini's external DFlash2 block, attention and selector
+    .{ .name = "flashnext_dflash2", .flags = glue }, // Flash Next (Qwen4-35B-A3B) external DFlash2 block, attention and selector
     .{ .name = "ricursive_dflash2_attn", .flags = glue, .min_sm = 80 }, // ours: Ripple's DFlash2 draft attention (split over keys, merged) and top-32
     .{ .name = "ricursive", .flags = glue }, // ours: Ripple's glue (embed, add-norms, output gate, FFN activation), glue.metal step for step
     .{ .name = "ricursive_prep", .flags = glue }, // ours: Ripple's attention prep (q/k head norms, RoPE, K and V into rings or pages)
@@ -246,6 +250,8 @@ pub const kernels = [_]Kernel{
     // TFQ5 1.5..5.0 bpw Weyl-Golden-Angle Gaussian Trellis Split-K decode and FP16/FP8 MMA prefill kernels.
     .{ .name = "tfq5", .flags = &.{ "-O3", "--use_fast_math" }, .min_sm = 80, .arch_specific = true }, // sm_12xa mma
     .{ .name = "tfq6", .flags = &.{ "-O3", "--use_fast_math" }, .min_sm = 80 },
+    // Amazon-FMR/Ergo (ErgoForCausalLM) fused residual/norm, QK-norm+RoPE/NoPE, router, ReLU^2, and expert.
+    .{ .name = "ergo", .flags = glue, .min_sm = 80 },
     .{ .name = "glm_vision", .flags = &.{"-O3"} }, // ours: GLM's image tower steps around cuBLASLt (norms, rotary, softmax, merger)
     .{ .name = "glm_mm", .flags = &.{"-O3"}, .min_sm = 80 }, // ours: GLM's bf16 linears on tensor cores, weights tiled at load, row-stable
     .{ .name = "glm_dflash", .flags = &.{"-O3"} }, // the DFlash2 block drafter
@@ -273,6 +279,13 @@ pub const kernels = [_]Kernel{
     .{ .name = "zonos3_encoder", .flags = glue }, // ours: ZONOS3's codec encoder front end in fp32
     .{ .name = "zonos3_teacher", .flags = glue }, // ours: ZONOS3's SSL teacher's attention and convolution in fp32
     .{ .name = "fn_int4", .flags = &.{"-O3"}, .min_sm = 80 }, // GPTQ int4 g128 routed experts and lm_head (fn_int4.cu)
+    .{ .name = "fitq_load", .flags = &.{"-O3"}, .min_sm = 80 }, // FITQ load repack, int8row lookup, and q-plane checks
+    .{ .name = "fitq_rot", .flags = &.{"-O3"}, .min_sm = 80 }, // FITQ Hadamard input rotation and int8 quant producer
+    .{ .name = "fitq_dec", .flags = &.{"-O3"}, .min_sm = 80 }, // FITQ decode GEMV/GEMM kernels (t2..t6, plain8)
+    .{ .name = "fitq_pre", .flags = &.{"-O3"}, .min_sm = 80 }, // FITQ prompt-path GEMM kernels (pre, pre1, pre2, pre4)
+    .{ .name = "fitq_fuse", .flags = &.{"-O3"}, .min_sm = 80 }, // FITQ fused norm/SiLU activation producers
+    .{ .name = "fitq_moe", .flags = &.{"-O3"}, .min_sm = 80 }, // FITQ uniform routed-expert kernels and plan split
+    .{ .name = "fitq_mix", .flags = &.{"-O3"}, .min_sm = 80 }, // FITQ compact 1D mixed-code routed-expert kernels
 };
 
 /// Production CUDA images constructed beside the main catalog by cuda.zig.
@@ -367,5 +380,26 @@ test "the Qwen4 shape recompiles keep their Flash Next source's flags and add on
         try std.testing.expect(std.mem.startsWith(u8, q.flags[base.flags.len], "-DFLASHNEXT_"));
         seen += 1;
     }
-    try std.testing.expectEqual(@as(usize, 3), seen);
+    try std.testing.expectEqual(@as(usize, 4), seen);
+}
+
+test "profile: arch_specific_min_sm opts Thor kernels into sm_110a without changing existing sm_120+ kernels" {
+    const blackwell: Kernel = .{ .name = "bw", .flags = &.{}, .arch_specific = true };
+    const thor_a: Kernel = .{ .name = "ta", .flags = &.{}, .arch_specific = true, .arch_specific_min_sm = 110 };
+    try std.testing.expectEqual(Profile{ .number = 110, .arch_specific = false }, profile(blackwell, Target.parse("110")).?);
+    try std.testing.expectEqual(Profile{ .number = 120, .arch_specific = true }, profile(blackwell, Target.parse("120")).?);
+    try std.testing.expectEqual(Profile{ .number = 121, .arch_specific = true }, profile(blackwell, Target.parse("121")).?);
+    try std.testing.expectEqual(Profile{ .number = 110, .arch_specific = true }, profile(thor_a, Target.parse("110")).?);
+    try std.testing.expectEqual(Profile{ .number = 120, .arch_specific = true }, profile(thor_a, Target.parse("120")).?);
+    try std.testing.expectEqual(Profile{ .number = 121, .arch_specific = true }, profile(thor_a, Target.parse("121")).?);
+    for ([_][]const u8{ "80", "86", "89" }) |older| {
+        const expected = Target.parse(older).number;
+        try std.testing.expectEqual(Profile{ .number = expected, .arch_specific = false }, profile(thor_a, Target.parse(older)).?);
+    }
+    for ([_][]const u8{ "tfq5", "ck_lane" }) |name| {
+        const k = for (kernels) |k| {
+            if (std.mem.eql(u8, k.name, name)) break k;
+        } else return error.MissingKernel;
+        try std.testing.expectEqual(Profile{ .number = 110, .arch_specific = false }, profile(k, Target.parse("110")).?);
+    }
 }
