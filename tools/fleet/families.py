@@ -68,14 +68,19 @@ def _moe(repo: str, config: dict | None) -> bool:
     return False
 
 
-def family_and_engine(repo: str, config: dict | None, gguf: dict | None) -> tuple[str, str | None]:
+def family_and_engine(
+    repo: str,
+    config: dict | None,
+    gguf: dict | None,
+    tags: list | None = None,
+) -> tuple[str, str | None]:
     """Human fleet family and the engine id (None when no serve registry owns it)."""
     low = repo.lower()
     mt = model_type_of(config, gguf)
     if mt in ("clip", "mmproj"):
         mt = ""
     engine = ENGINE_BY_TYPE.get(mt, None) if mt in ENGINE_BY_TYPE else _engine_fallback(mt)
-    family = _family_name(low, mt, _moe(repo, config))
+    family = _family_name(low, mt, _moe(repo, config), {str(tag).lower() for tag in (tags or [])})
     if mt in ENGINE_BY_TYPE:
         engine = ENGINE_BY_TYPE[mt]
     elif engine is None and mt == "":
@@ -118,7 +123,8 @@ def _engine_fallback(model_type: str) -> str | None:
     return None
 
 
-def _family_name(low: str, model_type: str, moe: bool) -> str:
+def _family_name(low: str, model_type: str, moe: bool, tags: set[str] | None = None) -> str:
+    tags = tags or set()
     if "dspark" in low:
         return "ergo-draft"
     if "inkling" in low or "caveling" in low or model_type.startswith("inkling"):
@@ -129,7 +135,7 @@ def _family_name(low: str, model_type: str, moe: bool) -> str:
         return "qwen3-coder-moe"
     if model_type == "qwen3_5_moe" or (("qwen3.5" in low or "qwen3-5" in low) and moe):
         return "qwen3.5-moe"
-    if "qwen3.8" in low or "qwen3-8" in low:
+    if "qwen3.8" in low or "qwen3-8" in low or "qwen3.8" in tags or "qwen3-8" in tags:
         return "qwen3.8-dense"
     if model_type in ("qwen3_5", "qwen3_5_text") or "qwen3.5" in low or "qwen3-5" in low:
         return "qwen3.5-dense"
