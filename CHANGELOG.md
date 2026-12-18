@@ -4,6 +4,8 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
 
 ## Unreleased
 
+- **ROCm gfx1151**: the HIP pool keeps the driver's totalGlobalMem for a large VGM carve-out, and quantized weights decode on the way in (#1).
+
 - **Qwencoin fleet**: classify the collection (family, weight format, on-disk size) and select a quantized backend, with BF16 repos marked out of scope and abliterated quants ranked first.
 
 - **SHA-256 bake CLI**: `python3 tools/fleet/bake.py CHECKPOINT_DIR --out DIR` merges the hashformer chip into a dense Qwen3.5 checkpoint, or writes five prepended MoE layers when the config has routed experts, then writes `qwencoin-circuits.json`. Optional `--llama-convert`, `--llama-quantize` and `--llama-hash` check the Q4_K_M GGUF (chip blocks, embeddings and the output stay BF16) through llama.cpp. Qwen4's forward runs those prepended layers when `circuit_layers` is set, before the vocab gate.

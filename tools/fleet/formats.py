@@ -10,7 +10,7 @@ _GGUF_QUANTS = (
     "iq4_nl", "iq4_xs", "iq3_xxs", "iq3_m", "iq2_xxs",
     "q8_0", "q6_k", "q5_k_m", "q5_k_s", "q5_0",
     "q4_k_xl", "q4_k_m", "q4_k_s", "q4_0",
-    "q3_k_l", "q3_k_m", "q3_k_s", "q2_k",
+    "q3_k_l", "q3_k_m", "q3_k_s", "q2_k", "tq1_0",
 )
 
 _FULL = frozenset({"bf16", "f16", "f32"})
@@ -46,6 +46,9 @@ def detect(
     safetensors: dict | None,
     gguf: dict | None,
     library: str,
+    *,
+    tags: list | None = None,
+    card_text: str = "",
 ) -> list[Hit]:
     """Every format this repo is carrying, quantized hits before a full-precision copy."""
     hits: list[Hit] = []
@@ -74,6 +77,11 @@ def detect(
     named = _from_repo_tokens(low)
     if named and named.fmt not in {h.fmt for h in hits}:
         hits.append(named)
+    tagset = {str(tag).lower() for tag in (tags or [])}
+    if ("tq1_0" in str(card_text or "").lower() or "tq1_0" in tagset) and not any(
+        h.fmt == "gguf-tq1_0" for h in hits
+    ):
+        hits.append(Hit("gguf-tq1_0", "quantized", "card"))
     return hits
 
 
